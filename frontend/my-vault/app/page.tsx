@@ -1,5 +1,5 @@
 "use client";
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import LoginScreen from '../components/LoginScreen';
 import VaultGallery from '../components/VaultGallery';
 
@@ -8,9 +8,27 @@ export default function Home() {
   const [showVideo, setShowVideo] = useState(false); 
   const [masterKey, setMasterKey] = useState('');
 
+  // 1. KHÔI PHỤC PHIÊN ĐĂNG NHẬP KHI BẤM F5 (RELOAD)
+  useEffect(() => {
+    const savedKey = sessionStorage.getItem('e2ee_master_key');
+    if (savedKey) {
+      setMasterKey(savedKey);
+      setIsUnlocked(true); // Vào thẳng két, không cần xem lại video
+    }
+  }, []);
+
+  // 2. LƯU CHÌA KHÓA VÀ BẬT VIDEO KHI ĐĂNG NHẬP THÀNH CÔNG LẦN ĐẦU
   const handleUnlockSuccess = (key: string) => {
+    sessionStorage.setItem('e2ee_master_key', key);
     setMasterKey(key);
     setShowVideo(true); 
+  };
+
+  // 3. XÓA CHÌA KHÓA KHI KHÓA KÉT
+  const handleLock = () => {
+    sessionStorage.removeItem('e2ee_master_key');
+    setIsUnlocked(false);
+    setMasterKey('');
   };
 
   return (
@@ -46,10 +64,7 @@ export default function Home() {
       ) : isUnlocked && !showVideo ? (
         <VaultGallery 
           masterKeyString={masterKey} 
-          onLock={() => {
-            setIsUnlocked(false);
-            setMasterKey('');
-          }} 
+          onLock={handleLock} 
         />
       ) : null}
     </main>
