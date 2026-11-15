@@ -31,7 +31,7 @@ export default function Home() {
           />
           <button 
             onClick={() => { setShowVideo(false); setIsUnlocked(true); }}
-            className="absolute top-8 right-8 px-4 py-2 bg-white/10 hover:bg-white/20 text-white text-sm font-bold rounded-lg backdrop-blur-md transition-all z-[101]"
+            className="absolute top-8 right-8 px-4 py-2 bg-black/60 hover:bg-black/90 text-white text-sm font-bold rounded-lg backdrop-blur-md border border-white/10 shadow-lg transition-all active:scale-95 z-[101]"
           >
             Bỏ qua &gt;&gt;
           </button>
