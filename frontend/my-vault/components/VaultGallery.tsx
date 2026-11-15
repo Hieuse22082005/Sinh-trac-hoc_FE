@@ -780,25 +780,33 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
             </div>
 
             {/* FIX: BẢNG THÔNG BÁO ANIMATED TEXT (TO & CĂN GIỮA) */}
+            {/* FIX: BẢNG THÔNG BÁO ANIMATED TEXT (HIỆU ỨNG QUÉT SÁNG - THEO THEME) */}
             {status && (
               <div className="absolute inset-0 flex items-center justify-center z-0 pointer-events-none">
                 <style dangerouslySetInnerHTML={{__html: `
-                  @keyframes gradientSweep {
-                    0% { background-position: 0% 50%; }
-                    50% { background-position: 100% 50%; }
-                    100% { background-position: 0% 50%; }
+                  @keyframes shine {
+                    0% { background-position: -200% center; }
+                    100% { background-position: 200% center; }
                   }
                   .animated-status-text {
-                    background: linear-gradient(90deg, #10b981, #34d399, #10b981);
                     background-size: 200% auto;
                     color: transparent;
                     -webkit-background-clip: text;
                     background-clip: text;
-                    animation: gradientSweep 2s linear infinite;
-                    text-shadow: 0 0 15px rgba(16, 185, 129, 0.4);
+                    animation: shine 3s linear infinite;
+                  }
+                  
+                  /* Giao diện Dark: Chữ Trắng, Vệt Đen */
+                  .dark-mode-text {
+                    background-image: linear-gradient(to right, #ffffff 40%, #475569 50%, #ffffff 60%);
+                  }
+                  
+                  /* Giao diện Light: Chữ Đen, Vệt Trắng */
+                  .light-mode-text {
+                    background-image: linear-gradient(to right, #000000 40%, #cbd5e1 50%, #000000 60%);
                   }
                 `}} />
-                <h1 className="animated-status-text text-xl md:text-2xl font-black uppercase tracking-widest drop-shadow-xl animate-in slide-in-from-top-4 fade-in duration-300">
+                <h1 className={`animated-status-text text-sm md:text-base font-extrabold uppercase tracking-widest drop-shadow-sm animate-in slide-in-from-top-4 fade-in duration-300 ${isDark ? 'dark-mode-text' : 'light-mode-text'}`}>
                   {status}
                 </h1>
               </div>
