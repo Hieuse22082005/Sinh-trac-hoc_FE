@@ -762,9 +762,10 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
       {/* Nội dung chính */}
       <div className="relative z-10 flex w-full h-full flex-col md:flex-row">
         <main className="flex-1 flex flex-col relative h-screen w-full">
-          <header className={`h-auto md:h-16 flex flex-col md:flex-row items-center justify-between px-4 md:px-8 py-3 md:py-0 shrink-0 border-b backdrop-blur-xl transition-colors duration-500 gap-3 md:gap-0 ${headerBg}`}>
+          <header className={`h-auto md:h-16 flex flex-col md:flex-row items-center justify-between px-4 md:px-8 py-3 md:py-0 shrink-0 border-b backdrop-blur-xl transition-colors duration-500 gap-3 md:gap-0 relative overflow-hidden ${headerBg}`}>
+            
             {/* THANH TÌM KIẾM & NÚT MENU (MOBILE) */}
-            <div className="flex items-center gap-3 w-full md:w-96">
+            <div className="flex items-center gap-3 w-full md:w-96 z-10">
               <button 
                 onClick={() => setIsMobileMenuOpen(true)} 
                 className={`md:hidden flex items-center justify-center p-2.5 rounded-xl border transition-all active:scale-95 shrink-0 z-50 ${isDark ? 'bg-white/5 border-white/10 text-slate-300' : 'bg-white border-slate-200 text-slate-600 shadow-sm'}`}
@@ -778,8 +779,32 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-center gap-3 md:gap-4 w-full md:w-auto">
-              {status && <span className="text-[10px] md:text-xs text-emerald-500 font-bold animate-pulse bg-emerald-500/10 px-2 md:px-3 py-1.5 rounded-lg border border-emerald-500/20">{status}</span>}
+            {/* FIX: BẢNG THÔNG BÁO ANIMATED TEXT (TO & CĂN GIỮA) */}
+            {status && (
+              <div className="absolute inset-0 flex items-center justify-center z-0 pointer-events-none">
+                <style dangerouslySetInnerHTML={{__html: `
+                  @keyframes gradientSweep {
+                    0% { background-position: 0% 50%; }
+                    50% { background-position: 100% 50%; }
+                    100% { background-position: 0% 50%; }
+                  }
+                  .animated-status-text {
+                    background: linear-gradient(90deg, #10b981, #34d399, #10b981);
+                    background-size: 200% auto;
+                    color: transparent;
+                    -webkit-background-clip: text;
+                    background-clip: text;
+                    animation: gradientSweep 2s linear infinite;
+                    text-shadow: 0 0 15px rgba(16, 185, 129, 0.4);
+                  }
+                `}} />
+                <h1 className="animated-status-text text-xl md:text-2xl font-black uppercase tracking-widest drop-shadow-xl animate-in slide-in-from-top-4 fade-in duration-300">
+                  {status}
+                </h1>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-3 md:gap-4 w-full md:w-auto z-10">
               
               <button onClick={toggleTheme} className={`w-8 h-8 md:w-10 md:h-10 shrink-0 rounded-full flex items-center justify-center transition-all hover:scale-110 active:scale-90 shadow-md border ${isDark ? 'bg-white/5 border-white/10 text-yellow-300 hover:bg-white/10' : 'bg-white border-slate-200 text-indigo-500 hover:bg-slate-50'}`} title="Đổi giao diện">
                 {isDark ? '🌞' : '🌙'}
