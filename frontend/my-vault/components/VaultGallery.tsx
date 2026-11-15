@@ -319,12 +319,17 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
   const uploadSingleFile = async (file: File, baseName: string) => {
     try {
       const keyToUse = isUploadPrivate ? uploadLevel2Key : masterKeyString;
+      
+      // Thêm thông báo trạng thái chi tiết để bạn dễ theo dõi
+      showStatus(`Đang mã hóa ${file.name}...`, 0);
       const encryptedBlob = await encryptFile(file, keyToUse);
       let encryptedThumb = '';
       
       if (isUploadPrivate) {
-        const isVideo = file.type.startsWith('video/') || file.name.match(/\.(mp4|mov|webm|avi|mkv)$/i);
-        if (!isVideo) {
+        // BÍ KÍP TRỊ LỖI TREO: CHỈ tạo ảnh mờ khi CHẮC CHẮN nó là ẢNH
+        const isImage = file.type.startsWith('image/') || /\.(jpg|jpeg|png|gif|webp|heic|bmp)$/i.test(file.name);
+        
+        if (isImage) {
           try {
             const thumbBase64 = await generateBlurredThumbnail(file);
             if (thumbBase64) encryptedThumb = CryptoJS.AES.encrypt(thumbBase64, masterKeyString).toString();
@@ -346,11 +351,12 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
       formData.append('thumbnail', encryptedThumb);
       formData.append('wallet_address', walletAddress); 
       
+      showStatus(`Đang tải lên ${file.name}...`, 0);
       const response = await fetch('https://sinh-trac-hoc-be.onrender.com/upload', { method: 'POST', body: formData });
       if (response.ok) { 
         try {
-           const resData = await response.json();
-           const savedFilename = resData.filename || resData.file_name;
+           const { filename, file_name } = await response.json();
+           const savedFilename = filename || file_name;
            if (savedFilename) {
                setAliases(prev => {
                  const newAliases = { ...prev, [savedFilename]: finalFileName };
@@ -368,7 +374,7 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
   };
 
   const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
+    const { files } = e.target;
     if (!files || files.length === 0) return;
     
     if (isUploadPrivate && !uploadLevel2Key) {
@@ -424,8 +430,9 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
       let encryptedThumb = '';
       
       if (makePrivate) {
-        const isVideo = fileObj.type.startsWith('video/') || item.filename.match(/\.(mp4|mov|webm|avi|mkv)$/i);
-        if (!isVideo) {
+        // CHỈ tạo ảnh mờ khi CHẮC CHẮN nó là ẢNH
+        const isImage = fileObj.type.startsWith('image/') || /\.(jpg|jpeg|png|gif|webp|heic|bmp)$/i.test(item.filename);
+        if (isImage) {
            try {
              const thumbBase64 = await generateBlurredThumbnail(fileObj);
              if(thumbBase64) encryptedThumb = CryptoJS.AES.encrypt(thumbBase64, masterKeyString).toString();
