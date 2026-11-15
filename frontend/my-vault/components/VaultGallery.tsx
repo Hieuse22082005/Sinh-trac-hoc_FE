@@ -323,8 +323,15 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
       let encryptedThumb = '';
       
       if (isUploadPrivate) {
-        const thumbBase64 = await generateBlurredThumbnail(file);
-        if (thumbBase64) encryptedThumb = CryptoJS.AES.encrypt(thumbBase64, masterKeyString).toString();
+        const isVideo = file.type.startsWith('video/') || file.name.match(/\.(mp4|mov|webm|avi|mkv)$/i);
+        if (!isVideo) {
+          try {
+            const thumbBase64 = await generateBlurredThumbnail(file);
+            if (thumbBase64) encryptedThumb = CryptoJS.AES.encrypt(thumbBase64, masterKeyString).toString();
+          } catch(err) {
+            console.log("Bỏ qua tạo thumbnail");
+          }
+        }
       }
       
       let finalFileName = baseName;
@@ -415,9 +422,17 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
       const keyToUse = makePrivate ? newPassword! : masterKeyString;
       const encryptedBlob = await encryptFile(fileObj, keyToUse);
       let encryptedThumb = '';
+      
       if (makePrivate) {
-        const thumbBase64 = await generateBlurredThumbnail(fileObj);
-        if(thumbBase64) encryptedThumb = CryptoJS.AES.encrypt(thumbBase64, masterKeyString).toString();
+        const isVideo = fileObj.type.startsWith('video/') || item.filename.match(/\.(mp4|mov|webm|avi|mkv)$/i);
+        if (!isVideo) {
+           try {
+             const thumbBase64 = await generateBlurredThumbnail(fileObj);
+             if(thumbBase64) encryptedThumb = CryptoJS.AES.encrypt(thumbBase64, masterKeyString).toString();
+           } catch(err) {
+             console.log("Bỏ qua tạo thumbnail");
+           }
+        }
       }
       
       const formData = new FormData();
@@ -632,16 +647,6 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
   const cardBg = isDark ? 'bg-black/40 border-white/5 shadow-black/50' : 'bg-white border-slate-200 shadow-indigo-900/10';
   const uploadBox = isDark ? 'bg-indigo-950/20 border-indigo-500/30 hover:border-indigo-500/60' : 'bg-indigo-50/50 border-indigo-200 hover:border-indigo-400 shadow-inner';
 
-  const getMenuClass = (isActive: boolean, type: 'normal' | 'trash' | 'fav' = 'normal') => {
-    const base = "w-full flex items-center gap-4 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-300 active:scale-95 group";
-    if (isActive) {
-      if (type === 'trash') return `${base} ${isDark ? 'bg-rose-500/15 text-rose-400 shadow-[inset_3px_0_0_0_#f43f5e]' : 'bg-rose-100 text-rose-700 shadow-[inset_3px_0_0_0_#e11d48]'}`;
-      if (type === 'fav') return `${base} ${isDark ? 'bg-rose-500/10 text-rose-300 shadow-[inset_3px_0_0_0_#fda4af]' : 'bg-rose-50 text-rose-600 shadow-[inset_3px_0_0_0_#f43f5e]'}`;
-      return `${base} ${isDark ? 'bg-indigo-500/15 text-indigo-300 shadow-[inset_3px_0_0_0_#6366f1]' : 'bg-indigo-100 text-indigo-700 shadow-[inset_3px_0_0_0_#4f46e5]'}`;
-    }
-    return `${base} hover:translate-x-1.5 ${isDark ? 'hover:bg-white/5 text-slate-400 hover:text-slate-200' : 'hover:bg-indigo-50 text-slate-600 hover:text-indigo-900'}`;
-  };
-
   return (
     <div className={`w-screen h-screen flex font-sans overflow-hidden animate-in fade-in duration-500 relative transition-colors duration-700 ${isDark ? 'bg-[#080C14]' : 'bg-[#F2F5F9]'}`}>
       <div className="absolute inset-0 z-0 pointer-events-none transition-opacity duration-700 opacity-60"
@@ -654,7 +659,6 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
       <div className={`absolute top-[-20%] left-[-10%] w-[600px] h-[600px] rounded-full blur-[120px] pointer-events-none transition-colors duration-1000 z-0 ${isDark ? 'bg-indigo-900/20' : 'bg-blue-300/30'}`}></div>
       <div className={`absolute bottom-[-20%] right-[-10%] w-[800px] h-[800px] rounded-full blur-[140px] pointer-events-none transition-colors duration-1000 z-0 ${isDark ? 'bg-blue-900/15' : 'bg-indigo-300/20'}`}></div>
 
-      {/* LỚP NỀN MỜ KHI MỞ MENU TRÊN ĐIỆN THOẠI - ĐÃ ĐƯA RA NGOÀI VÀ NÂNG Z-INDEX */}
       {isMobileMenuOpen && (
         <div 
           className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[9990] md:hidden transition-opacity" 
@@ -662,14 +666,10 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
         />
       )}
 
-      {/* Tách riêng cấu trúc Sidebar khỏi thẻ flex cha */}
-      {/* THANH MENU (SIDEBAR) - Đã sửa lỗi bị nền đè */}
-      {/* THANH MENU (SIDEBAR) - PHONG CÁCH BRUTALIST + ICON TRỰC QUAN */}
       <aside 
         className={`fixed inset-y-0 left-0 z-[9999] w-64 transform ${isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full'} md:relative md:translate-x-0 shrink-0 border-r flex flex-col pt-8 overflow-y-auto custom-scrollbar backdrop-blur-2xl transition-transform duration-300 ${sidebarBg}`}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Logo Két Sắt */}
         <div className="px-8 mb-6 flex items-center gap-3 cursor-pointer group active:scale-95 transition-transform" onClick={() => { setActiveTab('all'); setIsMobileMenuOpen(false); }}>
           <div className="flex items-center justify-center w-10 h-10 shrink-0 bg-gradient-to-br from-violet-600 to-indigo-600 rounded-full shadow-[0_0_15px_rgba(79,70,229,0.5)] group-hover:scale-110 group-hover:shadow-[0_0_20px_rgba(79,70,229,0.7)] transition-all duration-300">
             <ShieldCheck className="w-5 h-5 text-white" strokeWidth={2.5} />
@@ -679,20 +679,15 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
           </h1>
         </div>
 
-        {/* CONTAINER MENU */}
         <div className="flex-1 px-4 pb-10 relative mt-2">
           <div className={`relative flex flex-col gap-5 border-l-8 ${isDark ? 'border-white' : 'border-[#1a1a1a]'} pl-5 ml-3`}>
             
-            {/* Header Menu */}
             <div className="flex items-baseline gap-3 mb-2">
-              <span className={`text-xl font-black underline underline-offset-4 ${isDark ? 'text-white' : 'text-[#1a1a1a]'}`}>Menu Két Sắt</span>
-              
+              <span className={`text-xl font-black underline underline-offset-4 ${isDark ? 'text-white' : 'text-[#1a1a1a]'}`}>01</span>
+              <span className={`text-[11px] uppercase tracking-[0.2em] font-extrabold ${isDark ? 'text-white' : 'text-[#1a1a1a]'}`}>Menu Két Sắt</span>
             </div>
 
-            {/* Đã xóa các vạch trang trí trừu tượng gây rối mắt ở đây */}
-
             <div className="flex flex-col gap-4 relative z-10">
-              {/* ITEM 1: TỔNG HỢP ẢNH */}
               <button 
                 onClick={(e) => { e.stopPropagation(); setActiveTab('all'); setIsMobileMenuOpen(false); }} 
                 className="group flex items-center w-full cursor-pointer relative transition-transform duration-200 hover:translate-x-2"
@@ -704,7 +699,6 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
                 <span className={`text-xs font-mono opacity-60 font-bold ${activeTab === 'all' ? 'text-[#e63946]' : (isDark ? 'text-white' : 'text-[#1a1a1a]')}`}>{images.length - trashList.length}</span>
               </button>
 
-              {/* ITEM 2: TẠO BỘ SƯU TẬP */}
               <button 
                 onClick={(e) => { e.stopPropagation(); handleCreateCollection(); setIsMobileMenuOpen(false); }} 
                 className="group flex items-center w-full cursor-pointer relative transition-transform duration-200 hover:translate-x-2"
@@ -715,7 +709,6 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
                 <span className={`text-[13px] md:text-[14px] font-black uppercase tracking-tight transition-colors duration-300 flex-1 text-left ${isDark ? 'text-slate-400 group-hover:text-[#4a90e2]' : 'text-slate-500 group-hover:text-[#4a90e2]'}`}>Tạo bộ sưu tập</span>
               </button>
 
-              {/* ITEM 3: VÒNG LẶP CÁC BỘ SƯU TẬP */}
               {Object.keys(collections).map(col => (
                 <div key={col} className="group/col relative flex items-center w-full transition-transform duration-200 hover:translate-x-2">
                     <button 
@@ -732,7 +725,6 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
                 </div>
               ))}
 
-              {/* ITEM 4: YÊU THÍCH */}
               <button 
                 onClick={(e) => { e.stopPropagation(); setActiveTab('favorites'); setIsMobileMenuOpen(false); }} 
                 className="group flex items-center w-full cursor-pointer relative transition-transform duration-200 hover:translate-x-2 mt-4"
@@ -744,7 +736,6 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
                 <span className={`text-xs font-mono opacity-60 font-bold ${activeTab === 'favorites' ? 'text-[#fcbf49]' : (isDark ? 'text-white' : 'text-[#1a1a1a]')}`}>{favorites.length}</span>
               </button>
 
-              {/* ITEM 5: THÙNG RÁC */}
               <button 
                 onClick={(e) => { e.stopPropagation(); setActiveTab('trash'); setIsMobileMenuOpen(false); }} 
                 className="group flex items-center w-full cursor-pointer relative transition-transform duration-200 hover:translate-x-2"
@@ -759,12 +750,10 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
         </div>
       </aside>
 
-      {/* Nội dung chính */}
       <div className="relative z-10 flex w-full h-full flex-col md:flex-row">
         <main className="flex-1 flex flex-col relative h-screen w-full">
           <header className={`h-auto md:h-16 flex flex-col md:flex-row items-center justify-between px-4 md:px-8 py-3 md:py-0 shrink-0 border-b backdrop-blur-xl transition-colors duration-500 gap-3 md:gap-0 relative overflow-hidden ${headerBg}`}>
             
-            {/* THANH TÌM KIẾM & NÚT MENU (MOBILE) */}
             <div className="flex items-center gap-3 w-full md:w-96 z-10">
               <button 
                 onClick={() => setIsMobileMenuOpen(true)} 
@@ -779,8 +768,6 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
               </div>
             </div>
 
-            {/* FIX: BẢNG THÔNG BÁO ANIMATED TEXT (TO & CĂN GIỮA) */}
-            {/* FIX: BẢNG THÔNG BÁO ANIMATED TEXT (HIỆU ỨNG QUÉT SÁNG - THEO THEME) */}
             {status && (
               <div className="absolute inset-0 flex items-center justify-center z-0 pointer-events-none">
                 <style dangerouslySetInnerHTML={{__html: `
@@ -795,13 +782,9 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
                     background-clip: text;
                     animation: shine 3s linear infinite;
                   }
-                  
-                  /* Giao diện Dark: Chữ Trắng, Vệt Đen */
                   .dark-mode-text {
                     background-image: linear-gradient(to right, #ffffff 40%, #475569 50%, #ffffff 60%);
                   }
-                  
-                  /* Giao diện Light: Chữ Đen, Vệt Trắng */
                   .light-mode-text {
                     background-image: linear-gradient(to right, #000000 40%, #cbd5e1 50%, #000000 60%);
                   }
@@ -818,7 +801,6 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
                 {isDark ? '🌞' : '🌙'}
               </button>
               
-              {/* NÚT EMAIL OTP */}
               <button 
                 onClick={handleRegisterEmail}
                 className="group relative flex items-center h-9 md:h-10 px-3 md:px-4 rounded-xl bg-[#212121] hover:bg-black text-white text-[11px] md:text-xs font-extrabold cursor-pointer border-none transition-all duration-300 active:scale-95 shadow-md overflow-hidden"
@@ -831,7 +813,6 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
                 <span className="pl-5 md:pl-7 opacity-100 group-hover:opacity-0 transition-opacity duration-300 whitespace-nowrap relative z-0">Email OTP</span>
               </button>
 
-              {/* NÚT FACEID */}
               <button 
                 onClick={handleRegisterFaceID}
                 className="group relative flex items-center h-9 md:h-10 px-3 md:px-4 rounded-xl bg-[#212121] hover:bg-black text-white text-[11px] md:text-xs font-extrabold cursor-pointer border-none transition-all duration-300 active:scale-95 shadow-md overflow-hidden"
@@ -844,7 +825,6 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
                 <span className="pl-5 md:pl-7 opacity-100 group-hover:opacity-0 transition-opacity duration-300 whitespace-nowrap relative z-0">FaceID</span>
               </button>
 
-              {/* NÚT KHÓA KÉT */}
               <button 
                 onClick={onLock}
                 className="group relative flex items-center h-9 md:h-10 px-3 md:px-4 rounded-xl bg-[#2b101c] hover:bg-[#400010] text-rose-300 text-[11px] md:text-xs font-extrabold cursor-pointer border-none transition-all duration-300 active:scale-95 shadow-md overflow-hidden"
@@ -938,12 +918,9 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
                 const displayName = aliases[item.filename] || item.filename.replace('.enc', '');
                 const isSelected = selectedFiles.includes(item.filename);
                 
-                // Trạng thái chạm (hiện menu)
                 const isTapped = tappedCard === item.filename; 
                 const showOverlay = isSelected || isTapped; 
 
-                // FIX 1: Điều kiện để được phép Chọn (Select)
-                // Chỉ được phép chọn nếu: Ảnh là công khai (is_private = false) HOẶC Ảnh tuyệt mật nhưng đã được mở khóa (có src)
                 const isSelectable = !item.is_private || !!item.src;
 
                 return (
@@ -952,18 +929,15 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
                   className={`group relative aspect-[4/3] rounded-[1.2rem] overflow-hidden cursor-pointer transition-all duration-300 shadow-lg hover:shadow-2xl ${cardBg} ${isSelected ? 'ring-4 ring-indigo-500 scale-[0.98]' : 'lg:hover:-translate-y-1'}`}
                   onClick={() => {
                      if (selectedFiles.length > 0) {
-                       // Nếu đang trong chế độ Chọn nhiều -> Chỉ cho phép chọn nếu isSelectable = true
                        if (isSelectable) {
                           toggleSelectFile(item.filename);
                        }
                      } else {
-                       // Bấm trực tiếp vào ảnh -> Phóng to (nếu ảnh đã mở khóa)
                        if (item.src) setViewingImage(item.src);
                      }
                   }}
                 >
                   
-                  {/* Nhãn ẢNH/VIDEO */}
                   <div className="absolute top-3 left-3 z-20 pointer-events-none opacity-90 transition-opacity">
                     {isVideoFile(item) ? (
                       <span className="px-2.5 py-1 bg-black/70 backdrop-blur-md rounded-md border border-white/20 text-white text-[10px] font-extrabold flex items-center gap-1.5 shadow-lg">▶️ VIDEO</span>
@@ -972,7 +946,6 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
                     )}
                   </div>
 
-                  {/* Nút bật menu tính năng (3 chấm) */}
                   <button 
                     className="absolute top-3 right-3 z-30 w-8 h-8 flex items-center justify-center bg-black/50 backdrop-blur-md rounded-full border border-white/20 text-white md:opacity-0 md:group-hover:opacity-100 transition-opacity active:scale-90"
                     onClick={(e) => {
@@ -983,7 +956,6 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
                     ⋮
                   </button>
 
-                  {/* Nội dung ảnh/video */}
                   <div className="w-full h-full absolute inset-0">
                     {item.thumb ? (
                       <img src={item.thumb} alt="thumb" className="w-full h-full object-cover blur-xl scale-125 lg:group-hover:scale-150 transition-transform duration-700" />
@@ -994,11 +966,19 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
                         <img src={item.src} alt="media" className="w-full h-full object-cover lg:group-hover:scale-110 transition-transform duration-700" />
                       )
                     ) : (
-                      <div className={`w-full h-full flex items-center justify-center text-xs animate-pulse ${isDark ? 'bg-slate-800 text-slate-500' : 'bg-slate-200 text-slate-400'}`}>Đang tải...</div>
+                      <div className={`w-full h-full flex flex-col items-center justify-center text-[10px] uppercase tracking-widest font-black ${isDark ? 'bg-[#13161E] text-slate-500' : 'bg-slate-200 text-slate-400'}`}>
+                        {item.is_private ? (
+                          <>
+                            <span className="text-4xl mb-2 opacity-30 drop-shadow-md">🎬</span>
+                            <span>Video Đã Khóa</span>
+                          </>
+                        ) : (
+                          <span className="animate-pulse">Đang tải...</span>
+                        )}
+                      </div>
                     )}
                   </div>
 
-                  {/* Lớp phủ đen và các menu tính năng */}
                   <div 
                     className={`absolute inset-0 bg-gradient-to-t from-black/95 via-black/40 to-black/80 transition-opacity duration-300 flex flex-col justify-between p-4 z-20 ${showOverlay ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none lg:group-hover:opacity-100 lg:group-hover:pointer-events-auto'}`}
                     onClick={(e) => {
@@ -1010,12 +990,10 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
                   >
                     <div className="flex justify-between items-start mt-8">
                       
-                      {/* FIX 2: Ô Checkbox chọn ảnh - Ngăn chặn Event Bubbling gây phóng to ảnh */}
                       {isSelectable ? (
                         <div 
                            className="w-8 h-8 flex items-start justify-start cursor-pointer z-30"
                            onClick={(e) => {
-                              // CỰC KỲ QUAN TRỌNG: Ngăn chặn click lan truyền ra thẻ Div bọc bên ngoài
                               e.stopPropagation(); 
                               toggleSelectFile(item.filename); 
                            }}
@@ -1023,7 +1001,7 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
                           <input 
                             type="checkbox" 
                             checked={isSelected}
-                            readOnly // Để Div bọc ngoài xử lý sự kiện onClick
+                            readOnly
                             className="w-5 h-5 rounded border-2 border-white/80 text-indigo-500 focus:ring-0 bg-black/50 cursor-pointer shadow-lg checked:border-indigo-500 transition-all hover:scale-110 active:scale-95 pointer-events-none"
                           />
                         </div>
@@ -1031,10 +1009,7 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
                         <div className="w-8 h-8"></div>
                       )}
                       
-                      {/* Cụm nút tính năng: Xếp bằng Grid 2 cột */}
-                      {/* FIX 3: Cụm nút tính năng (UI Pro Max - Squircle Gradient) */}
                       <div className="grid grid-cols-2 gap-3 mt-2 mr-1 relative z-30">
-                        {/* Thẻ định nghĩa shape Squircle ẩn (Bắt buộc phải có 1 lần) */}
                         <svg width="0" height="0" className="absolute">
                           <defs>
                             <clipPath id="squircleClip" clipPathUnits="objectBoundingBox">
@@ -1201,7 +1176,6 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
         <div className="fixed inset-0 z-[99999] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in zoom-in-95 duration-200">
           <div className="bg-[#fff] border-4 border-black rounded-none p-8 w-full max-w-md shadow-[10px_10px_0_#4a90e2] transition-all relative overflow-hidden">
             
-            {/* Brutalist Form Container */}
             <div className="relative font-mono mt-8 mb-8">
               <input
                 type={promptData.isPassword && !showPasswordToggle ? "password" : "text"}
@@ -1221,12 +1195,10 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
                 }}
               />
               
-              {/* Brutalist Label */}
               <label className="absolute -left-[3px] -top-[35px] text-[14px] font-bold text-white bg-black px-[10px] py-[5px] -rotate-1 z-20 transition-all duration-300 peer-focus:rotate-0 peer-focus:scale-105 peer-focus:bg-[#4a90e2] uppercase">
                 {promptData.message}
               </label>
 
-              {/* Lớp phủ giả Glitch (được CSS nội bộ lo liệu bên dưới) */}
               <style dangerouslySetInnerHTML={{__html: `
                 @keyframes focus-pulse {
                   0%, 100% { border-color: #000; box-shadow: 5px 5px 0 #000; }
@@ -1267,7 +1239,6 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
                 }
               `}} />
 
-              {/* Nút Toggle Mật Khẩu (nếu có) */}
               {promptData.isPassword && (
                 <button
                   onClick={() => setShowPasswordToggle(!showPasswordToggle)}
@@ -1279,7 +1250,6 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
               )}
             </div>
 
-            {/* Brutalist Action Buttons */}
             <div className="flex justify-end gap-4 mt-6">
               <button
                 onClick={() => {
