@@ -843,8 +843,8 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
                   <div className="w-12 h-12 md:w-16 md:h-16 mb-2 md:mb-4 relative drop-shadow-xl">
                     <span className="text-4xl md:text-5xl absolute inset-0 flex items-center justify-center group-hover:scale-125 group-hover:-translate-y-3 transition-all duration-500">☁️</span>
                   </div>
-                  <h3 className={`text-lg md:text-xl font-bold mb-1 md:mb-2 ${textHeading}`}>Thả ảnh bí mật vào đây 🤫</h3>
-                  <p className={`text-[10px] md:text-xs mb-4 md:mb-6 px-4 ${textSub}`}>Kéo thả những khoảnh khắc của bạn, phần còn lại để {vaultName} lo.</p>
+                  <h3 className={`text-lg md:text-xl font-bold mb-1 md:mb-2 ${textHeading}`}>Upload Ở Đây </h3>
+                  <p className={`text-[10px] md:text-xs mb-4 md:mb-6 px-4 ${textSub}`}>Ấn nút chọn ảnh từ máy để lưu trữ khoảnh khắc của bạn.</p>
                   
                   <div className="flex flex-col items-center gap-3 w-full px-4">
                     <button onClick={() => fileInputRef.current?.click()} className="px-6 md:px-8 py-2.5 md:py-3 w-full max-w-[200px] bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white text-xs md:text-sm font-bold rounded-xl shadow-lg hover:shadow-indigo-500/50 transition-all flex items-center justify-center gap-2">
