@@ -320,15 +320,12 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
     try {
       const keyToUse = isUploadPrivate ? uploadLevel2Key : masterKeyString;
       
-      // Thêm thông báo trạng thái chi tiết để bạn dễ theo dõi
-      showStatus(`Đang mã hóa ${file.name}...`, 0);
+      showStatus(`Đang mã hóa ${file.name}... (Sẽ hơi lâu vì bảo mật E2EE)`, 0);
       const encryptedBlob = await encryptFile(file, keyToUse);
       let encryptedThumb = '';
       
       if (isUploadPrivate) {
-        // BÍ KÍP TRỊ LỖI TREO: CHỈ tạo ảnh mờ khi CHẮC CHẮN nó là ẢNH
         const isImage = file.type.startsWith('image/') || /\.(jpg|jpeg|png|gif|webp|heic|bmp)$/i.test(file.name);
-        
         if (isImage) {
           try {
             const thumbBase64 = await generateBlurredThumbnail(file);
@@ -351,12 +348,14 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
       formData.append('thumbnail', encryptedThumb);
       formData.append('wallet_address', walletAddress); 
       
-      showStatus(`Đang tải lên ${file.name}...`, 0);
+      showStatus(`ĐANG TẢI LÊN ${finalFileName.toUpperCase()}...`, 0);
+      
       const response = await fetch('https://sinh-trac-hoc-be.onrender.com/upload', { method: 'POST', body: formData });
+      
       if (response.ok) { 
         try {
-           const { filename, file_name } = await response.json();
-           const savedFilename = filename || file_name;
+           const resData = await response.json();
+           const savedFilename = resData.filename || resData.file_name;
            if (savedFilename) {
                setAliases(prev => {
                  const newAliases = { ...prev, [savedFilename]: finalFileName };
@@ -366,15 +365,23 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
            }
         } catch(err) {}
         return true;
+      } else {
+        // NẾU SERVER TỪ CHỐI FILE (Quá giới hạn 50MB, Timeout...)
+        const errData = await response.json().catch(() => ({}));
+        console.error("Lỗi Upload:", response.status, errData);
+        showStatus(`❌ Lỗi tải lên: File quá nặng hoặc Server từ chối!`, 5000);
+        return false;
       }
-      return false;
     } catch (error) { 
+      // NẾU MẤT MẠNG HOẶC TRÌNH DUYỆT TRÀN RAM DO FILE QUÁ TO
+      console.error("Lỗi Network/Mã hóa:", error);
+      showStatus(`❌ Lỗi: File quá lớn khiến trình duyệt quá tải hoặc rớt mạng!`, 5000);
       return false;
     }
   };
 
   const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const { files } = e.target;
+    const files = e.target.files;
     if (!files || files.length === 0) return;
     
     if (isUploadPrivate && !uploadLevel2Key) {
@@ -387,29 +394,45 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
 
     if (totalFiles === 1) {
       const file = files[0];
+      
+      // THÊM TÍNH NĂNG CẢNH BÁO DUNG LƯỢNG (Giới hạn Supabase thường là 50MB)
+      // File mã hóa sẽ nặng thêm 30%, nên mình cảnh báo nếu file gốc > 30MB
+      if (file.size > 30 * 1024 * 1024) { 
+         const confirmLarge = window.confirm(`⚠️ Video này rất nặng (${(file.size / 1024 / 1024).toFixed(1)}MB).\n\nQuá trình mã hóa sẽ tốn nhiều RAM và Server miễn phí có thể từ chối tải lên. Bạn vẫn muốn thử chứ?`);
+         if (!confirmLarge) {
+            if (fileInputRef.current) fileInputRef.current.value = '';
+            return;
+         }
+      }
+
       const userInput = await askPrompt("Nhập tên hiển thị cho file (Hoặc để trống để dùng tên gốc):", false, file.name);
       if (userInput === null) {
         if (fileInputRef.current) fileInputRef.current.value = '';
         return; 
       }
-      showStatus("Đang mã hóa...", 0);
-      await uploadSingleFile(file, userInput.trim() || file.name);
-      showStatus("✅ Đã niêm phong!"); 
-      fetchImages();
+      
+      const isSuccess = await uploadSingleFile(file, userInput.trim() || file.name);
+      if (isSuccess) {
+         showStatus("✅ Đã niêm phong!"); 
+         fetchImages();
+      }
     } 
     else {
       let successCount = 0;
-      showStatus(`Đang mã hóa và tải lên ${totalFiles} file...`, 0);
+      showStatus(`Đang chuẩn bị tải lên ${totalFiles} file...`, 0);
       
       for (let i = 0; i < totalFiles; i++) {
         const file = files[i];
-        showStatus(`Đang xử lý ${i + 1}/${totalFiles}...`, 0); 
         const isSuccess = await uploadSingleFile(file, file.name);
         if (isSuccess) successCount++;
       }
       
-      showStatus(`✅ Đã niêm phong thành công ${successCount}/${totalFiles} file!`);
-      fetchImages();
+      if (successCount > 0) {
+         showStatus(`✅ Đã niêm phong thành công ${successCount}/${totalFiles} file!`, 5000);
+         fetchImages();
+      } else {
+         showStatus(`❌ Thất bại: Không có file nào được tải lên.`, 5000);
+      }
     }
     
     if (fileInputRef.current) fileInputRef.current.value = '';
