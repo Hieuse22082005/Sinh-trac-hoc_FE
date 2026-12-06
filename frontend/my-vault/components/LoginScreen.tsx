@@ -12,8 +12,6 @@ import {
   stripBase64Prefix,
 } from '@/lib/biometricsApi';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000';
-
 /** Bảng cấu hình ngưỡng đầu vào (chỉnh trực tiếp các thông số tại đây) */
 const POSE_THRESHOLDS = {
   minFaceRatio: 0.30,
@@ -26,8 +24,6 @@ const POSE_THRESHOLDS = {
   downMinRatio: 0.65,
   smileMinBlend: 0.45,
   smileMinMouthRatio: 0.46,
-  mouthOpenMinBlend: 0.45,
-  mouthOpenMinRatio: 0.24,
   streakNeeded: 3,
 };
 
@@ -38,7 +34,6 @@ export type PoseDirection =
   | 'up'
   | 'down'
   | 'smile'
-  | 'mouthOpen'
   | 'unknown';
 
 export interface FaceTrackInfo {
@@ -66,7 +61,6 @@ const HEAD_POSE_POOL: { requiredPose: PoseDirection; instruction: string }[] = [
 
 const EXPRESSION_POOL: { requiredPose: PoseDirection; instruction: string }[] = [
   { requiredPose: 'smile', instruction: 'Hãy MỈM CƯỜI nhẹ' },
-  { requiredPose: 'mouthOpen', instruction: 'Hãy HÁ MIỆNG nhẹ' },
 ];
 
 /** Dùng cho ĐĂNG KÝ: thực hiện đầy đủ toàn bộ 5 tư thế/biểu cảm */
@@ -80,7 +74,7 @@ function buildFullRegistrationChallenges() {
   }));
 }
 
-/** Dùng cho ĐĂNG NHẬP: luôn ép buộc 2 góc quay đầu + 1 biểu cảm cơ mặt, rồi trộn ngẫu nhiên thứ tự */
+/** Dùng cho ĐĂNG NHẬP: luôn ép buộc 2 góc quay đầu + 1 biểu cảm mỉm cười, rồi trộn ngẫu nhiên thứ tự */
 function pickRandomLoginChallenges() {
   const pickedHead = [...HEAD_POSE_POOL].sort(() => Math.random() - 0.5).slice(0, 2);
   const pickedExpr = [...EXPRESSION_POOL].sort(() => Math.random() - 0.5).slice(0, 1);
@@ -108,6 +102,18 @@ function assertRealWebcam(stream: MediaStream) {
       `Phát hiện camera ảo (${videoTrack.label}). Hệ thống chỉ chấp nhận webcam vật lý trực tiếp!`
     );
   }
+}
+
+function getOrCreateDeviceId(): string {
+  let currentDeviceId = localStorage.getItem('device_id');
+  if (!currentDeviceId) {
+    currentDeviceId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `device_${Math.random().toString(36).slice(2, 11)}`;
+    localStorage.setItem('device_id', currentDeviceId);
+  }
+  return currentDeviceId;
 }
 
 let landmarkerPromise: Promise<FaceLandmarker | null> | null = null;
@@ -148,7 +154,7 @@ async function getFaceLandmarker(): Promise<FaceLandmarker | null> {
   return landmarkerPromise;
 }
 
-/** Định vị 478 điểm landmark khuôn mặt & phân tích Trái / Phải / Lên / Xuống / Mỉm cười / Há miệng */
+/** Định vị 478 điểm landmark khuôn mặt & phân tích Trái / Phải / Lên / Xuống / Mỉm cười */
 function FaceMeshOverlay({
   videoRef,
   active,
@@ -234,7 +240,6 @@ function FaceMeshOverlay({
               const y1 = minY * h;
               const y2 = maxY * h;
               const fw = Math.max(1, x2 - x1);
-              const fh = Math.max(1, y2 - y1);
 
               const faceRatio = fw / w;
               const isTooFar = faceRatio < POSE_THRESHOLDS.minFaceRatio;
@@ -278,13 +283,6 @@ function FaceMeshOverlay({
                 smileBlend >= POSE_THRESHOLDS.smileMinBlend ||
                 mouthRatio >= POSE_THRESHOLDS.smileMinMouthRatio;
 
-              const jawOpen = categories.find((c) => c.categoryName === 'jawOpen')?.score ?? 0;
-              const lipGap = Math.hypot(lowerLip.x - upperLip.x, lowerLip.y - upperLip.y);
-              const lipOpenRatio = lipGap / eyeToMouthY;
-              const isMouthOpen =
-                jawOpen >= POSE_THRESHOLDS.mouthOpenMinBlend ||
-                lipOpenRatio >= POSE_THRESHOLDS.mouthOpenMinRatio;
-
               let pose: PoseDirection = 'unknown';
               let poseText = 'Đang nhận diện tư thế...';
 
@@ -303,9 +301,6 @@ function FaceMeshOverlay({
               } else if (isSmiling) {
                 pose = 'smile';
                 poseText = 'Đang MỈM CƯỜI';
-              } else if (isMouthOpen) {
-                pose = 'mouthOpen';
-                poseText = 'Đang HÁ MIỆNG';
               } else if (noseRatio >= POSE_THRESHOLDS.centerMin && noseRatio <= POSE_THRESHOLDS.centerMax) {
                 pose = 'center';
                 poseText = 'Đang nhìn thẳng';
@@ -334,7 +329,7 @@ function FaceMeshOverlay({
 
               ctx.strokeStyle = isScanning ? '#10b981' : distanceOk ? '#22d3ee' : '#f59e0b';
               ctx.lineWidth = 2;
-              ctx.strokeRect(x1, y1, fw, fh);
+              ctx.strokeRect(x1, y1, fw, y2 - y1);
 
               ctx.fillStyle = 'rgba(253, 224, 71, 0.75)';
               for (let i = 0; i < lm.length; i++) {
@@ -657,12 +652,7 @@ export default function LoginScreen({ onUnlockSuccess }: { onUnlockSuccess: (key
         : `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
 
     const walletAddress = CryptoJS.SHA256(generatedKey).toString();
-
-    let currentDeviceId = localStorage.getItem('device_id');
-    if (!currentDeviceId) {
-      currentDeviceId = `device_${Math.random().toString(36).substr(2, 9)}`;
-      localStorage.setItem('device_id', currentDeviceId);
-    }
+    getOrCreateDeviceId();
 
     stopStream(loginStreamRef, loginVideoRef, setIsLoginCamOpen);
     setPendingKey(generatedKey);
@@ -731,10 +721,17 @@ export default function LoginScreen({ onUnlockSuccess }: { onUnlockSuccess: (key
       setRecoveryPinInput('');
       setPendingEncryptedRecovery('');
       setStatus("✅ Xác thực Email OTP & Mã PIN riêng thành công! Đang mở két...");
-      await executeFinalLogin(decryptedKey, pendingWallet);
+      executeFinalLogin(decryptedKey, pendingWallet);
     } catch {
       setPinModalError("Mã PIN riêng không chính xác! Vui lòng thử lại.");
     }
+  };
+
+  const executeFinalLogin = (activeKey: string, walletAddress: string) => {
+    getOrCreateDeviceId();
+    localStorage.setItem('wallet_address', walletAddress);
+    sessionStorage.setItem('e2ee_master_key', activeKey);
+    onUnlockSuccess(activeKey);
   };
 
   const submitNewVaultWithFace = async () => {
@@ -765,11 +762,7 @@ export default function LoginScreen({ onUnlockSuccess }: { onUnlockSuccess: (key
         'register'
       );
 
-      let currentDeviceId = localStorage.getItem('device_id');
-      if (!currentDeviceId) {
-        currentDeviceId = `device_${Math.random().toString(36).substr(2, 9)}`;
-        localStorage.setItem('device_id', currentDeviceId);
-      }
+      const currentDeviceId = getOrCreateDeviceId();
 
       // Mã hóa Zero-Knowledge ngay trên trình duyệt bằng Email + Mã PIN riêng (server không giữ PIN)
       const encryptedRecovery = CryptoJS.AES.encrypt(
@@ -786,11 +779,13 @@ export default function LoginScreen({ onUnlockSuccess }: { onUnlockSuccess: (key
         device_id: currentDeviceId,
       });
 
+      const failedStatuses = ['error', 'spoof_detected', 'rejected', 'duplicate', 'failed'];
       if (
         regResult &&
         typeof regResult === 'object' &&
         'status' in regResult &&
-        regResult.status !== 'success'
+        typeof regResult.status === 'string' &&
+        failedStatuses.includes(regResult.status.toLowerCase())
       ) {
         const errMsg =
           (regResult as { message?: string; detail?: string }).message ||
@@ -805,8 +800,8 @@ export default function LoginScreen({ onUnlockSuccess }: { onUnlockSuccess: (key
       setShowEmailModal(false);
       setNewVaultPin('');
       setModalError('');
-      setStatus("✅ Tạo két & xác thực đầy đủ 5 tư thế thành công!");
-      await executeFinalLogin(pendingKey, pendingWallet);
+      setStatus("✅ Tạo két & xác thực đầy đủ 5 tư thế thành công! Đang mở két...");
+      executeFinalLogin(pendingKey, pendingWallet);
     } catch (err: unknown) {
       const rawMsg =
         err instanceof Error
@@ -826,21 +821,6 @@ export default function LoginScreen({ onUnlockSuccess }: { onUnlockSuccess: (key
       setIsRegisterScanning(false);
       setPoseStepLabel('');
       setScanProgress(0);
-    }
-  };
-
-  const executeFinalLogin = async (activeKey: string, walletAddress: string) => {
-    localStorage.setItem('wallet_address', walletAddress);
-
-    try {
-      const res = await fetch(`${API_URL}/photos?wallet_address=${encodeURIComponent(walletAddress)}`);
-      if (res.ok) {
-        onUnlockSuccess(activeKey);
-      } else {
-        setStatus(`❌ Lỗi kéo dữ liệu ảnh từ máy chủ (${res.status})!`);
-      }
-    } catch {
-      onUnlockSuccess(activeKey);
     }
   };
 
@@ -874,12 +854,7 @@ export default function LoginScreen({ onUnlockSuccess }: { onUnlockSuccess: (key
 
     try {
       setIsScanning(true);
-
-      let currentDeviceId = localStorage.getItem('device_id');
-      if (!currentDeviceId) {
-        currentDeviceId = `device_${Math.random().toString(36).substr(2, 9)}`;
-        localStorage.setItem('device_id', currentDeviceId);
-      }
+      const currentDeviceId = getOrCreateDeviceId();
 
       const [nonce, frames] = await Promise.all([
         fetchBiometricNonce(),
@@ -902,8 +877,8 @@ export default function LoginScreen({ onUnlockSuccess }: { onUnlockSuccess: (key
       });
 
       if (result.status === 'success' && result.master_key && result.wallet_address) {
-        setStatus("✅ Nhận diện chính chủ thành công!");
-        await executeFinalLogin(result.master_key, result.wallet_address);
+        setStatus("✅ Nhận diện chính chủ thành công! Đang mở két...");
+        executeFinalLogin(result.master_key, result.wallet_address);
       } else if (result.status === 'otp_required' && result.wallet_address) {
         setPendingWallet(result.wallet_address);
         setRecoveryEmail(result.recovery_email || '');
@@ -1347,10 +1322,7 @@ export default function LoginScreen({ onUnlockSuccess }: { onUnlockSuccess: (key
               userEmail={recoveryEmail || "email bảo mật của bạn"}
               onComplete={async (code: string) => {
                 try {
-                  const currentDeviceId =
-                    localStorage.getItem('device_id') ||
-                    `device_${Math.random().toString(36).substr(2, 9)}`;
-                  localStorage.setItem('device_id', currentDeviceId);
+                  const currentDeviceId = getOrCreateDeviceId();
 
                   const verifyData = await verifyOtpCode({
                     wallet_address: pendingWallet,
@@ -1373,10 +1345,10 @@ export default function LoginScreen({ onUnlockSuccess }: { onUnlockSuccess: (key
 
                   // Nếu xác thực OTP cho thiết bị lạ sau khi đã quét mặt khớp -> mở két luôn
                   if (verifyData.master_key) {
-                    setTimeout(async () => {
+                    setTimeout(() => {
                       setShowOtpModal(false);
                       setStatus("✅ Xác thực OTP thành công! Đang mở két...");
-                      await executeFinalLogin(
+                      executeFinalLogin(
                         verifyData.master_key!,
                         verifyData.wallet_address || pendingWallet
                       );

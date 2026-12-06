@@ -8,7 +8,9 @@ import { startRegistration } from '@simplewebauthn/browser';
 import { ShieldCheck } from "lucide-react";
 import { supabase } from '@/lib/supabaseClient';
 
+const API_BASE_URL = 'https://sinh-trac-hoc-be.onrender.com';
 const AUTO_LOCK_TIMEOUT = 3 * 60 * 1000;
+
 interface TrashItem { filename: string; deletedAt: number; }
 interface ExtendedSecureImage extends SecureImage { originalThumb?: string | null; }
 
@@ -43,37 +45,44 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
   const walletAddress = CryptoJS.SHA256(masterKeyString).toString();
 
   useEffect(() => {
-    const currentDeviceId = localStorage.getItem('device_id'); 
-    const currentWalletAddress = localStorage.getItem('wallet_address');
+    let currentDeviceId = localStorage.getItem('device_id');
+    if (!currentDeviceId) {
+      currentDeviceId = crypto.randomUUID();
+      localStorage.setItem('device_id', currentDeviceId);
+    }
 
-    if (!currentDeviceId || !currentWalletAddress) return;
+    // Lưu đồng bộ wallet_address và dùng trực tiếp biến walletAddress
+    localStorage.setItem('wallet_address', walletAddress);
 
     const channel = supabase
-      .channel('vault_device_tracker')
+      .channel(`vault_device_tracker_${walletAddress}`)
       .on(
         'postgres_changes',
         {
           event: 'UPDATE',
           schema: 'public',
-          table: 'passkeys', 
-          filter: `wallet_address=eq.${currentWalletAddress}`, 
+          table: 'passkeys',
+          filter: `wallet_address=eq.${walletAddress}`,
         },
         (payload) => {
-          if (payload.new.active_device_id && payload.new.active_device_id !== currentDeviceId) {
-            sessionStorage.removeItem('e2ee_master_key'); 
-            localStorage.clear(); 
-            
-            alert('Cảnh báo: Tài khoản đã được truy cập từ thiết bị khác. Bạn đã bị đăng xuất!');
-            window.location.reload(); 
+          const newDeviceId = payload.new?.active_device_id;
+          if (newDeviceId && newDeviceId !== currentDeviceId) {
+            sessionStorage.removeItem('e2ee_master_key');
+            localStorage.removeItem('wallet_address');
+
+            alert('Cảnh báo: Tài khoản đã được truy cập từ thiết bị/trình duyệt khác. Bạn đã bị đăng xuất!');
+            window.location.reload();
           }
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        console.log('[Realtime Device Tracker]:', status);
+      });
 
     return () => {
       supabase.removeChannel(channel);
     };
-  }, []);
+  }, [walletAddress]);
 
   const showStatus = (msg: string, timeout = 3000) => {
     setStatus(msg);
@@ -116,12 +125,26 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
     localStorage.setItem('vault_theme', newTheme);
   };
 
+  const downloadBlobFromVault = async (filename: string): Promise<Blob> => {
+    const { data: { publicUrl } } = supabase.storage.from('vault_images').getPublicUrl(filename);
+    const publicRes = await fetch(publicUrl);
+    if (publicRes.ok) {
+      return await publicRes.blob();
+    }
+    // Dự phòng nếu bucket vault_images đặt ở chế độ Private
+    const proxyRes = await fetch(`${API_BASE_URL}/download/${encodeURIComponent(filename)}`);
+    if (!proxyRes.ok) {
+      throw new Error(`Không thể tải tệp (${proxyRes.status})`);
+    }
+    return await proxyRes.blob();
+  };
+
   const fetchImages = async () => {
     try {
-      const res = await fetch(`https://sinh-trac-hoc-be.onrender.com/photos?wallet_address=${walletAddress}`);
+      const res = await fetch(`${API_BASE_URL}/photos?wallet_address=${walletAddress}`);
       const data = await res.json();
       const processedImages: ExtendedSecureImage[] = [];
-      for (const item of data.photos) {
+      for (const item of (data.photos || [])) {
         if (item.is_private) {
           let decryptedThumb = null;
           if (item.thumbnail) {
@@ -130,14 +153,9 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
           processedImages.push({ filename: item.filename, src: null, thumb: decryptedThumb, originalThumb: decryptedThumb, is_private: true });
         } else {
           try {
-            const { data: { publicUrl } } = supabase.storage.from('vault_images').getPublicUrl(item.filename);
-            
-            const fileRes = await fetch(publicUrl);
-            if (fileRes.ok) {
-              const blob = await fileRes.blob();
-              const base64Data = await decryptFile(blob, masterKeyString);
-              processedImages.push({ filename: item.filename, src: base64Data, thumb: null, originalThumb: null, is_private: false });
-            }
+            const blob = await downloadBlobFromVault(item.filename);
+            const base64Data = await decryptFile(blob, masterKeyString);
+            processedImages.push({ filename: item.filename, src: base64Data, thumb: null, originalThumb: null, is_private: false });
           } catch (err) {}
         }
       }
@@ -220,12 +238,12 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
 
     showStatus("Đang bật Cảm biến sinh trắc học...", 0);
     try {
-      const resOpt = await fetch('https://sinh-trac-hoc-be.onrender.com/webauthn/register/generate', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ wallet_address: walletAddress, vault_name: finalName }) });
+      const resOpt = await fetch(`${API_BASE_URL}/webauthn/register/generate`, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ wallet_address: walletAddress, vault_name: finalName }) });
       const options = await resOpt.json();
       
       const attResp = await startRegistration({ optionsJSON: options }); 
       
-      const resVerify = await fetch('https://sinh-trac-hoc-be.onrender.com/webauthn/register/verify', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ wallet_address: walletAddress, credential: attResp }) });
+      const resVerify = await fetch(`${API_BASE_URL}/webauthn/register/verify`, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ wallet_address: walletAddress, credential: attResp }) });
       if (resVerify.ok) {
         localStorage.setItem(`vault_key_${walletAddress}`, masterKeyString);
         localStorage.setItem(`vault_name_${walletAddress}`, finalName);
@@ -257,7 +275,7 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
         showStatus("Đang gửi mã OTP đến email cũ...", 0);
         
         try {
-           const sendRes = await fetch('https://sinh-trac-hoc-be.onrender.com/request-otp', {
+           const sendRes = await fetch(`${API_BASE_URL}/request-otp`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ email: existing.recovery_email, wallet_address: walletAddress }) 
@@ -273,7 +291,7 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
 
         showStatus("Đang xác thực OTP...", 0);
         
-        const verifyRes = await fetch('https://sinh-trac-hoc-be.onrender.com/verify-otp', {
+        const verifyRes = await fetch(`${API_BASE_URL}/verify-otp`, {
            method: 'POST',
            headers: { 'Content-Type': 'application/json' },
            body: JSON.stringify({ email: existing.recovery_email, otp_code: otp.trim(), wallet_address: walletAddress })
@@ -316,6 +334,87 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
     }
   };
 
+  // Hàm tính mã băm SHA-256 của Encrypted Blob
+  const computeBlobSha256 = async (blob: Blob): Promise<string> => {
+    const buffer = await blob.arrayBuffer();
+    const hashBuffer = await crypto.subtle.digest('SHA-256', buffer);
+    return Array.from(new Uint8Array(hashBuffer))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  };
+
+  // Luồng 3 bước chuẩn: Xin Presigned URL -> PUT Blob lên Supabase Storage -> Lưu Metadata
+  const uploadEncryptedBlobToVault = async (
+    encryptedBlob: Blob,
+    isPrivate: boolean,
+    encryptedThumb: string
+  ): Promise<string> => {
+    // Bước 1: Xin Presigned Upload URL từ Backend
+    const presignRes = await fetch(
+      `${API_BASE_URL}/upload/presigned-url?wallet_address=${encodeURIComponent(walletAddress)}`
+    );
+    if (!presignRes.ok) {
+      const errData = await presignRes.json().catch(() => ({}));
+      console.error("Lỗi xin Presigned URL:", presignRes.status, errData);
+      throw new Error(`Không lấy được quyền tải lên (${presignRes.status})`);
+    }
+
+    const presignData = await presignRes.json();
+    const savedFilename: string = presignData.filename;
+    let uploadUrl: string = presignData.signed_url || presignData.signedURL || '';
+
+    // Chuẩn hóa URL nếu supabase-py trả về đường dẫn tương đối
+    if (uploadUrl && !uploadUrl.startsWith('http')) {
+      const supaBase = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').replace(/\/$/, '');
+      uploadUrl = uploadUrl.startsWith('/storage/v1')
+        ? `${supaBase}${uploadUrl}`
+        : `${supaBase}/storage/v1${uploadUrl.startsWith('/') ? '' : '/'}${uploadUrl}`;
+    }
+
+    if (!savedFilename || !uploadUrl) {
+      throw new Error("Server không trả về signed_url hợp lệ");
+    }
+
+    // Bước 2: Đẩy trực tiếp dữ liệu mã hóa lên Supabase Storage qua PUT
+    const storageRes = await fetch(uploadUrl, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+      },
+      body: encryptedBlob,
+    });
+
+    if (!storageRes.ok) {
+      const errText = await storageRes.text().catch(() => '');
+      console.error("Lỗi Upload Supabase Storage:", storageRes.status, errText);
+      throw new Error(`Storage từ chối tệp (${storageRes.status})`);
+    }
+
+    // Bước 3: Lưu thông số vào bảng photos qua FastAPI
+    const sha256Hash = await computeBlobSha256(encryptedBlob);
+    const metaRes = await fetch(`${API_BASE_URL}/upload/metadata`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        filename: savedFilename,
+        wallet_address: walletAddress,
+        is_private: isPrivate,
+        thumbnail: encryptedThumb,
+        iv: 'embedded',
+        auth_tag: 'embedded',
+        sha256_hash: sha256Hash,
+      }),
+    });
+
+    if (!metaRes.ok) {
+      const errData = await metaRes.json().catch(() => ({}));
+      console.error("Lỗi lưu Metadata:", metaRes.status, errData);
+      throw new Error(`Lỗi lưu thông tin tệp (${metaRes.status})`);
+    }
+
+    return savedFilename;
+  };
+
   const uploadSingleFile = async (file: File, baseName: string) => {
     try {
       const keyToUse = isUploadPrivate ? uploadLevel2Key : masterKeyString;
@@ -337,45 +436,29 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
       }
       
       let finalFileName = baseName;
-      if (!finalFileName.includes('.')) {
+      if (!finalFileName.includes('.') && file.name.includes('.')) {
         const ext = file.name.substring(file.name.lastIndexOf('.'));
         finalFileName += ext;
       }
 
-      const formData = new FormData();
-      formData.append('file', encryptedBlob, finalFileName);
-      formData.append('is_private', isUploadPrivate ? 'true' : 'false');
-      formData.append('thumbnail', encryptedThumb);
-      formData.append('wallet_address', walletAddress); 
-      
       showStatus(`ĐANG TẢI LÊN ${finalFileName.toUpperCase()}...`, 0);
-      
-      const response = await fetch('https://sinh-trac-hoc-be.onrender.com/upload', { method: 'POST', body: formData });
-      
-      if (response.ok) { 
-        try {
-           const resData = await response.json();
-           const savedFilename = resData.filename || resData.file_name;
-           if (savedFilename) {
-               setAliases(prev => {
-                 const newAliases = { ...prev, [savedFilename]: finalFileName };
-                 localStorage.setItem(`aliases_${walletAddress}`, JSON.stringify(newAliases));
-                 return newAliases;
-               });
-           }
-        } catch(err) {}
-        return true;
-      } else {
-        // NẾU SERVER TỪ CHỐI FILE (Quá giới hạn 50MB, Timeout...)
-        const errData = await response.json().catch(() => ({}));
-        console.error("Lỗi Upload:", response.status, errData);
-        showStatus(`❌ Lỗi tải lên: File quá nặng hoặc Server từ chối!`, 5000);
-        return false;
-      }
+
+      const savedFilename = await uploadEncryptedBlobToVault(
+        encryptedBlob,
+        isUploadPrivate,
+        encryptedThumb
+      );
+
+      setAliases(prev => {
+        const newAliases = { ...prev, [savedFilename]: finalFileName };
+        localStorage.setItem(`aliases_${walletAddress}`, JSON.stringify(newAliases));
+        return newAliases;
+      });
+
+      return true;
     } catch (error) { 
-      // NẾU MẤT MẠNG HOẶC TRÌNH DUYỆT TRÀN RAM DO FILE QUÁ TO
-      console.error("Lỗi Network/Mã hóa:", error);
-      showStatus(`❌ Lỗi: File quá lớn khiến trình duyệt quá tải hoặc rớt mạng!`, 5000);
+      console.error("Lỗi Upload:", error);
+      showStatus(`❌ Lỗi tải lên: ${error instanceof Error ? error.message : 'File quá nặng hoặc rớt mạng!'}`, 5000);
       return false;
     }
   };
@@ -395,10 +478,8 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
     if (totalFiles === 1) {
       const file = files[0];
       
-      // THÊM TÍNH NĂNG CẢNH BÁO DUNG LƯỢNG (Giới hạn Supabase thường là 50MB)
-      // File mã hóa sẽ nặng thêm 30%, nên mình cảnh báo nếu file gốc > 30MB
       if (file.size > 30 * 1024 * 1024) { 
-         const confirmLarge = window.confirm(`⚠️ Video này rất nặng (${(file.size / 1024 / 1024).toFixed(1)}MB).\n\nQuá trình mã hóa sẽ tốn nhiều RAM và Server miễn phí có thể từ chối tải lên. Bạn vẫn muốn thử chứ?`);
+         const confirmLarge = window.confirm(`⚠️ Video này rất nặng (${(file.size / 1024 / 1024).toFixed(1)}MB).\n\nQuá trình mã hóa sẽ tốn nhiều RAM và Storage có thể từ chối nếu vượt giới hạn gói miễn phí. Bạn vẫn muốn thử chứ?`);
          if (!confirmLarge) {
             if (fileInputRef.current) fileInputRef.current.value = '';
             return;
@@ -453,7 +534,6 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
       let encryptedThumb = '';
       
       if (makePrivate) {
-        // CHỈ tạo ảnh mờ khi CHẮC CHẮN nó là ẢNH
         const isImage = fileObj.type.startsWith('image/') || /\.(jpg|jpeg|png|gif|webp|heic|bmp)$/i.test(item.filename);
         if (isImage) {
            try {
@@ -465,43 +545,35 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
         }
       }
       
-      const formData = new FormData();
-      formData.append('file', encryptedBlob, item.filename);
-      formData.append('is_private', makePrivate ? 'true' : 'false');
-      formData.append('thumbnail', encryptedThumb);
-      formData.append('wallet_address', walletAddress); 
-      
-      const response = await fetch('https://sinh-trac-hoc-be.onrender.com/upload', { method: 'POST', body: formData });
-      if (response.ok) {
-        const resData = await response.json();
-        const newFilename = resData.filename || resData.file_name;
-        
-        const currentAlias = aliases[item.filename] || item.filename;
-        if (newFilename) {
-           const newAliases: Record<string, string> = { ...aliases, [newFilename]: currentAlias };
-           delete newAliases[item.filename];
-           setAliases(newAliases);
-           localStorage.setItem(`aliases_${walletAddress}`, JSON.stringify(newAliases));
-        }
+      const newFilename = await uploadEncryptedBlobToVault(
+        encryptedBlob,
+        makePrivate,
+        encryptedThumb
+      );
 
-        const sysDeletePass = process.env.NEXT_PUBLIC_DELETE_PASSWORD || '22082005';
-        await fetch(`https://sinh-trac-hoc-be.onrender.com/delete/${item.filename}?delete_pass=${sysDeletePass}`, { method: 'DELETE' });
-        
-        fetchImages(); 
-        showStatus(makePrivate ? "✅ Đã khóa tuyệt mật!" : "✅ Đã chuyển thành công khai!");
-      } else {
-        throw new Error("Upload failed");
+      const currentAlias = aliases[item.filename] || item.filename;
+      if (newFilename) {
+         const newAliases: Record<string, string> = { ...aliases, [newFilename]: currentAlias };
+         delete newAliases[item.filename];
+         setAliases(newAliases);
+         localStorage.setItem(`aliases_${walletAddress}`, JSON.stringify(newAliases));
       }
-    } catch (error) { showStatus("❌ Lỗi chuyển đổi!"); }
+
+      const sysDeletePass = process.env.NEXT_PUBLIC_DELETE_PASSWORD || '22082005';
+      await fetch(`${API_BASE_URL}/delete/${item.filename}?delete_pass=${encodeURIComponent(sysDeletePass)}`, { method: 'DELETE' });
+      
+      fetchImages(); 
+      showStatus(makePrivate ? "✅ Đã khóa tuyệt mật!" : "✅ Đã chuyển thành công khai!");
+    } catch (error) { 
+      console.error("Lỗi đổi trạng thái:", error);
+      showStatus("❌ Lỗi chuyển đổi!"); 
+    }
   };
 
   const handleUnlockSinglePrivate = async (filename: string, specificKey: string) => {
     showStatus(`Đang giải mã...`, 0);
     try {
-      const { data: { publicUrl } } = supabase.storage.from('vault_images').getPublicUrl(filename);
-      const fileRes = await fetch(publicUrl);
-      const blob = await fileRes.blob();
-      
+      const blob = await downloadBlobFromVault(filename);
       const base64Data = await decryptFile(blob, specificKey);
       setImages(prev => prev.map(img => img.filename === filename ? { ...img, src: base64Data, originalThumb: img.thumb, thumb: null } : img));
       showStatus("✅ Mở khóa thành công!");
@@ -544,7 +616,7 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
     if (!pass) return;
     
     try {
-      const response = await fetch(`https://sinh-trac-hoc-be.onrender.com/delete/${filename}?delete_pass=${encodeURIComponent(pass)}`, { method: 'DELETE' });
+      const response = await fetch(`${API_BASE_URL}/delete/${filename}?delete_pass=${encodeURIComponent(pass)}`, { method: 'DELETE' });
       
       if (response.ok) {
         localStorage.setItem('sys_del_pass', pass); 
@@ -594,7 +666,7 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
 
       for (const filename of selectedFiles) {
         try {
-          const response = await fetch(`https://sinh-trac-hoc-be.onrender.com/delete/${filename}?delete_pass=${encodeURIComponent(pass)}`, { method: 'DELETE' });
+          const response = await fetch(`${API_BASE_URL}/delete/${filename}?delete_pass=${encodeURIComponent(pass)}`, { method: 'DELETE' });
           if (response.ok) {
              setImages(prev => prev.filter(img => img.filename !== filename));
              setTrashList(prev => prev.filter(t => t.filename !== filename));
@@ -666,7 +738,6 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
   };
 
   const isDark = theme === 'dark';
-  const bgMainColor = isDark ? '#080C14' : '#F2F5F9';
   const svgPatternColor = isDark ? '%23182033' : '%23e0e7ff';
   const textHeading = isDark ? 'text-white' : 'text-slate-900';
   const textSub = isDark ? 'text-slate-400' : 'text-slate-600';
