@@ -40,7 +40,7 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
   const [selectedFiles, setSelectedFiles] = useState<string[]>([]);
   const [showColMenuFor, setShowColMenuFor] = useState<string | null>(null);
 
-  // State cho Modal Đổi Mã PIN (bê nguyên FaceBiometricScanner của LoginScreen)
+  // State cho Modal Đổi Mã PIN
   const [isChangePinOpen, setIsChangePinOpen] = useState(false);
   const [pinStep, setPinStep] = useState<'FACE' | 'OTP_PIN' | 'DONE'>('FACE');
   const [pinChangeToken, setPinChangeToken] = useState('');
@@ -239,7 +239,7 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
         if (item.is_private) {
           let decryptedThumb = null;
           if (item.thumbnail) {
-            try { decryptedThumb = CryptoJS.AES.decrypt(item.thumbnail, masterKeyString).toString(CryptoJS.enc.Utf8); } catch(e) {}
+            try { decryptedThumb = CryptoJS.AES.decrypt(item.thumbnail, masterKeyString).toString(CryptoJS.enc.Utf8); } catch {}
           }
           processedImages.push({ filename: item.filename, src: null, thumb: decryptedThumb, originalThumb: decryptedThumb, is_private: true });
         } else {
@@ -247,14 +247,17 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
             const blob = await downloadBlobFromVault(item.filename);
             const base64Data = await decryptFile(blob, masterKeyString);
             processedImages.push({ filename: item.filename, src: base64Data, thumb: null, originalThumb: null, is_private: false });
-          } catch (err) {}
+          } catch {}
         }
       }
       setImages(processedImages);
-    } catch (error) {}
+    } catch {}
   };
 
-  useEffect(() => { fetchImages(); }, []);
+  useEffect(() => {
+    fetchImages();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [walletAddress]);
 
   useEffect(() => {
     let timeoutId: ReturnType<typeof setTimeout>;
@@ -322,78 +325,130 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
 
   const handleRegisterEmail = async () => {
     showStatus("Đang kiểm tra dữ liệu Két...", 0);
+
     try {
       const { data: existing, error: checkError } = await supabase
         .from('passkeys')
-        .select('recovery_email')
+        .select('recovery_email, encrypted_key_recovery')
         .eq('wallet_address', walletAddress)
         .maybeSingle();
 
-      if (checkError) throw checkError;
+      if (checkError) throw new Error(checkError.message);
+
+      let otpCode: string | null = null;
 
       if (existing && existing.recovery_email) {
-        const confirmUpdate = window.confirm(`⚠️ Két sắt này đang liên kết với Email: ${existing.recovery_email}\n\nBạn có muốn đổi sang Email khác không?`);
+        const confirmUpdate = window.confirm(
+          `⚠️ Két sắt này đang liên kết với Email: ${existing.recovery_email}\n\nBạn có muốn đổi sang Email khác không?`
+        );
         if (!confirmUpdate) {
           showStatus("Đã hủy thao tác đổi email.", 2000);
           return;
         }
 
         showStatus("Đang gửi mã OTP đến email cũ...", 0);
-        try {
-           const sendRes = await fetch(`${API_BASE_URL}/request-otp`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ email: existing.recovery_email, wallet_address: walletAddress }) 
-           });
-           if (!sendRes.ok) throw new Error("Gửi OTP thất bại");
-        } catch(e) {
-           showStatus("❌ Không thể kết nối tới máy chủ để gửi OTP!"); 
-           return;
-        }
 
-        const otp = await askPrompt(`Nhập mã OTP 6 số vừa được gửi đến email ${existing.recovery_email}:`, false);
-        if (!otp) return;
-
-        showStatus("Đang xác thực OTP...", 0);
-        const verifyRes = await fetch(`${API_BASE_URL}/verify-otp`, {
-           method: 'POST',
-           headers: { 'Content-Type': 'application/json' },
-           body: JSON.stringify({ email: existing.recovery_email, otp_code: otp.trim(), wallet_address: walletAddress })
+        const sendRes = await fetch(`${API_BASE_URL}/request-otp`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: existing.recovery_email,
+            wallet_address: walletAddress,
+          }),
         });
-
-        if (!verifyRes.ok) {
-           showStatus("❌ Mã OTP không chính xác hoặc đã hết hạn!");
-           return;
+        if (!sendRes.ok) {
+          const errOtp = await sendRes.json().catch(() => ({}));
+          showStatus(`❌ ${errOtp.detail || 'Không thể gửi mã OTP tới email cũ!'}`);
+          return;
         }
+
+        otpCode = await askPrompt(
+          `Nhập mã OTP 6 số vừa được gửi đến email ${existing.recovery_email}:`,
+          false
+        );
+        if (!otpCode || !otpCode.trim()) return;
       }
 
-      const messagePrompt = existing?.recovery_email 
-        ? "Nhập địa chỉ Email MỚI muốn thay đổi:" 
+      const messagePrompt = existing?.recovery_email
+        ? "Nhập địa chỉ Email MỚI muốn thay đổi:"
         : "Tạo liên kết: Nhập địa chỉ Email bảo mật của bạn (Dùng để nhận OTP khôi phục):";
 
-      const newEmail = await askPrompt(messagePrompt, false);
-      if (!newEmail) return;
+      const rawNewEmail = await askPrompt(messagePrompt, false);
+      if (!rawNewEmail) return;
 
-      showStatus("Đang lưu email...", 0);
+      const cleanNewEmail = rawNewEmail.trim().toLowerCase();
+      if (!cleanNewEmail.includes('@')) {
+        showStatus("❌ Địa chỉ Email mới không hợp lệ!");
+        return;
+      }
+
+      // Yêu cầu Mã PIN riêng để mã hóa lại Master Key khớp với Email mới (Zero-Knowledge)
+      const pinPromptMsg = existing?.encrypted_key_recovery
+        ? "Nhập Mã PIN riêng hiện tại của bạn (để đồng bộ khóa khôi phục với Email mới):"
+        : "Đặt Mã PIN riêng (tối thiểu 6 ký tự/số) để bảo vệ khóa khôi phục:";
+
+      const rawPin = await askPrompt(pinPromptMsg, true);
+      if (!rawPin) return;
+
+      const cleanPin = rawPin.trim();
+      if (cleanPin.length < 6) {
+        showStatus("❌ Mã PIN phải có tối thiểu 6 ký tự hoặc chữ số!");
+        return;
+      }
+
+      // Kiểm tra PIN hiện tại với bản sao lưu cũ (bỏ qua nếu là định dạng Fernet cũ bắt đầu bằng gAAAAAB)
+      if (
+        existing?.recovery_email &&
+        existing?.encrypted_key_recovery &&
+        !existing.encrypted_key_recovery.startsWith('gAAAAAB')
+      ) {
+        try {
+          const checkBytes = CryptoJS.AES.decrypt(
+            existing.encrypted_key_recovery,
+            `${existing.recovery_email.trim().toLowerCase()}:${cleanPin}`
+          );
+          const checkKey = checkBytes.toString(CryptoJS.enc.Utf8);
+          if (checkKey !== masterKeyString) {
+            showStatus("❌ Mã PIN riêng hiện tại không chính xác!");
+            return;
+          }
+        } catch {
+          showStatus("❌ Mã PIN riêng hiện tại không chính xác!");
+          return;
+        }
+      }
+
+      const newEncryptedRecovery = CryptoJS.AES.encrypt(
+        masterKeyString,
+        `${cleanNewEmail}:${cleanPin}`
+      ).toString();
+
+      showStatus("Đang xác thực & cập nhật Email mới...", 0);
       const currentDeviceId = localStorage.getItem('device_id');
 
-      const { error } = await supabase
-        .from('passkeys')
-        .upsert({ 
-          wallet_address: walletAddress, 
-          recovery_email: newEmail.trim(),
-          active_device_id: currentDeviceId
-        }, { 
-          onConflict: 'wallet_address'
-        });
+      const changeRes = await fetch(`${API_BASE_URL}/change-recovery-email`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          wallet_address: walletAddress,
+          old_email: existing?.recovery_email || null,
+          otp_code: otpCode ? otpCode.trim() : null,
+          new_email: cleanNewEmail,
+          new_encrypted_key_recovery: newEncryptedRecovery,
+          device_id: currentDeviceId,
+        }),
+      });
 
-      if (error) {
-        showStatus(`❌ Lỗi hệ thống: ${error.message}`);
-      } else {
-        showStatus("✅ Đã cập nhật Email bảo mật! Hãy bấm Đổi mã PIN để đồng bộ khóa khôi phục.");
+      const changeData = await changeRes.json().catch(() => ({}));
+      if (!changeRes.ok) {
+        showStatus(`❌ ${changeData.detail || 'Không thể cập nhật Email bảo mật!'}`);
+        return;
       }
+
+      showStatus("✅ Đã cập nhật Email bảo mật & đồng bộ khóa khôi phục!");
     } catch (err) {
-      showStatus("❌ Không thể kết nối tới cơ sở dữ liệu!");
+      console.error("Lỗi đổi email:", err);
+      showStatus(`❌ ${err instanceof Error ? err.message : 'Không thể kết nối tới máy chủ!'}`);
     }
   };
 
@@ -477,7 +532,7 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
           try {
             const thumbBase64 = await generateBlurredThumbnail(file);
             if (thumbBase64) encryptedThumb = CryptoJS.AES.encrypt(thumbBase64, masterKeyString).toString();
-          } catch(err) {}
+          } catch {}
         }
       }
       
@@ -573,8 +628,8 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
         if (isImage) {
            try {
              const thumbBase64 = await generateBlurredThumbnail(fileObj);
-             if(thumbBase64) encryptedThumb = CryptoJS.AES.encrypt(thumbBase64, masterKeyString).toString();
-           } catch(err) {}
+             if (thumbBase64) encryptedThumb = CryptoJS.AES.encrypt(thumbBase64, masterKeyString).toString();
+           } catch {}
         }
       }
       
@@ -592,7 +647,7 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
       
       fetchImages(); 
       showStatus(makePrivate ? "✅ Đã khóa tuyệt mật!" : "✅ Đã chuyển thành thông thường!");
-    } catch (error) { 
+    } catch { 
       showStatus("❌ Lỗi chuyển đổi!"); 
     }
   };
@@ -604,7 +659,7 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
       const base64Data = await decryptFile(blob, specificKey);
       setImages(prev => prev.map(img => img.filename === filename ? { ...img, src: base64Data, originalThumb: img.thumb, thumb: null } : img));
       showStatus("✅ Mở khóa thành công!");
-    } catch (error) { showStatus("❌ Sai mật khẩu!"); }
+    } catch { showStatus("❌ Sai mật khẩu!"); }
   };
 
   const handleRelockSingle = (filename: string) => {
@@ -625,8 +680,9 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
     const newTrash = [...trashList, { filename, deletedAt: Date.now() }];
     setTrashList(newTrash);
     localStorage.setItem(`trash_${walletAddress}`, JSON.stringify(newTrash));
-    setFavorites(favorites.filter(f => f !== filename));
-    localStorage.setItem(`favs_${walletAddress}`, JSON.stringify(favorites.filter(f => f !== filename)));
+    const newFavs = favorites.filter(f => f !== filename);
+    setFavorites(newFavs);
+    localStorage.setItem(`favs_${walletAddress}`, JSON.stringify(newFavs));
     showStatus("Đã chuyển vào Thùng rác.");
   };
 
@@ -639,7 +695,7 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
 
   const handleHardDelete = async (filename: string) => {
     if (!window.confirm("⚠️ Xóa vĩnh viễn file này khỏi máy chủ? KHÔNG THỂ KHÔI PHỤC!")) return;
-    let pass = localStorage.getItem('sys_del_pass') || await askPrompt("Nhập MẬT KHẨU HỆ THỐNG để xóa:", true);
+    const pass = localStorage.getItem('sys_del_pass') || await askPrompt("Nhập MẬT KHẨU HỆ THỐNG để xóa:", true);
     if (!pass) return;
     
     try {
@@ -647,8 +703,9 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
       if (response.ok) {
         localStorage.setItem('sys_del_pass', pass); 
         setImages(prev => prev.filter(img => img.filename !== filename));
-        setTrashList(trashList.filter(t => t.filename !== filename));
-        localStorage.setItem(`trash_${walletAddress}`, JSON.stringify(trashList.filter(t => t.filename !== filename)));
+        const remainingTrash = trashList.filter(t => t.filename !== filename);
+        setTrashList(remainingTrash);
+        localStorage.setItem(`trash_${walletAddress}`, JSON.stringify(remainingTrash));
         showStatus("✅ Đã xóa vĩnh viễn!");
       } else {
         localStorage.removeItem('sys_del_pass'); 
@@ -660,7 +717,7 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
           showStatus("❌ Lỗi hệ thống, xem thông báo!");
         }
       }
-    } catch (error) {
+    } catch {
       localStorage.removeItem('sys_del_pass');
       showStatus("❌ Không thể kết nối đến máy chủ Render!");
     }
@@ -683,7 +740,7 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
   const handleBatchDelete = async () => {
     if (activeTab === 'trash') {
       if (!window.confirm(`⚠️ CHẮC CHẮN TIÊU HỦY VĨNH VIỄN ${selectedFiles.length} FILE NÀY?`)) return;
-      let pass = localStorage.getItem('sys_del_pass') || await askPrompt("Nhập MẬT KHẨU HỆ THỐNG để xóa:", true);
+      const pass = localStorage.getItem('sys_del_pass') || await askPrompt("Nhập MẬT KHẨU HỆ THỐNG để xóa:", true);
       if (!pass) return;
       showStatus(`Đang tiêu hủy ${selectedFiles.length} file...`, 0);
       
@@ -705,7 +762,7 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
                lastErrorMessage = `Lỗi Server: ${errData.detail}`;
              }
           }
-        } catch (error) { 
+        } catch { 
            hasError = true; 
            lastErrorMessage = "Mất kết nối Server!";
         }
@@ -717,8 +774,9 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
          showStatus("❌ Có lỗi xảy ra khi tiêu hủy!");
       } else {
          localStorage.setItem('sys_del_pass', pass);
+         const remainingTrash = trashList.filter(t => !selectedFiles.includes(t.filename));
          setSelectedFiles([]);
-         localStorage.setItem(`trash_${walletAddress}`, JSON.stringify(trashList.filter(t => !selectedFiles.includes(t.filename))));
+         localStorage.setItem(`trash_${walletAddress}`, JSON.stringify(remainingTrash));
          showStatus("✅ Đã tiêu hủy hàng loạt!");
       }
     } else {
@@ -1211,11 +1269,11 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
                           <button 
                             onClick={async (e) => { 
                               e.stopPropagation(); 
-                              if(item.is_private && item.src) {
+                              if (item.is_private && item.src) {
                                  handleRelockSingle(item.filename);
                               } else if (item.is_private && !item.src) {
                                  const pwd = await askPrompt("Nhập mật khẩu cấp 2 để MỞ KHÓA TẠM THỜI:", true);
-                                 if(pwd) handleUnlockSinglePrivate(item.filename, pwd);
+                                 if (pwd) handleUnlockSinglePrivate(item.filename, pwd);
                               } else {
                                  const pwd = await askPrompt("Nhập mật khẩu để KHÓA TUYỆT MẬT ảnh này:", true);
                                  if (pwd) handleChangePrivacy(item, true, pwd);
@@ -1260,7 +1318,7 @@ export default function VaultGallery({ masterKeyString, onLock }: { masterKeyStr
       </div>
 
       {/* ==========================================
-          MODAL ĐỔI MÃ PIN — BÊ NGUYÊN FaceBiometricScanner CỦA LOGINSCREEN
+          MODAL ĐỔI MÃ PIN — DÙNG CHUNG FaceBiometricScanner
          ========================================== */}
       {isChangePinOpen && (
         <div
