@@ -11,6 +11,7 @@ export interface IdentifyResponse {
   wallet_address?: string;
   recovery_email?: string;
   master_key?: string;
+  pin_change_token?: string | null;
   message?: string;
 }
 
@@ -40,6 +41,12 @@ export interface RequestOtpResponse {
   recovery_email: string;
 }
 
+export interface RequestOtpByWalletResponse {
+  status: string;
+  message: string;
+  recovery_email: string;
+}
+
 export interface VerifyOtpResponse {
   status: string;
   message: string;
@@ -47,6 +54,13 @@ export interface VerifyOtpResponse {
   master_key?: string;
   encrypted_key_recovery?: string;
   requires_pin?: boolean;
+}
+
+export interface ChangePinParams {
+  wallet_address: string;
+  pin_change_token: string;
+  otp_code: string;
+  new_encrypted_key_recovery: string;
 }
 
 export function stripBase64Prefix(dataUrl: string): string {
@@ -135,6 +149,22 @@ export async function requestOtpByEmail(email: string): Promise<RequestOtpRespon
   return data;
 }
 
+export async function requestOtpByWallet(
+  walletAddress: string
+): Promise<RequestOtpByWalletResponse> {
+  const res = await fetch(`${API_BASE_URL}/request-otp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ wallet_address: walletAddress.trim() }),
+  });
+
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.detail || "Không thể gửi mã OTP tới Email bảo mật.");
+  }
+  return data;
+}
+
 export async function verifyOtpCode(params: {
   wallet_address: string;
   otp_code: string;
@@ -153,6 +183,27 @@ export async function verifyOtpCode(params: {
   const data = await res.json();
   if (!res.ok) {
     throw new Error(data.detail || "Mã OTP không hợp lệ hoặc đã hết hạn.");
+  }
+  return data;
+}
+
+export async function changeRecoveryPin(
+  params: ChangePinParams
+): Promise<{ status: string; message: string }> {
+  const res = await fetch(`${API_BASE_URL}/auth/change-pin`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      wallet_address: params.wallet_address.trim(),
+      pin_change_token: params.pin_change_token.trim(),
+      otp_code: params.otp_code.trim(),
+      new_encrypted_key_recovery: params.new_encrypted_key_recovery.trim(),
+    }),
+  });
+
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.detail || "Đổi Mã PIN khôi phục thất bại.");
   }
   return data;
 }
