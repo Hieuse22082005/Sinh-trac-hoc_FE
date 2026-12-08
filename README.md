@@ -26,7 +26,6 @@ Giao diện người dùng cho hệ thống két sắt lưu trữ ảnh/video b�
    ```ini
    NEXT_PUBLIC_SUPABASE_URL=your_supabase_url
    NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
-   NEXT_PUBLIC_DELETE_PASSWORD=your_system_delete_password
    ```
 
 3. Chạy môi trường phát triển:

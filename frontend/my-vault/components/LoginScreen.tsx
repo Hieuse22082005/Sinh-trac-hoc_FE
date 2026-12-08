@@ -2,6 +2,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import CryptoJS from 'crypto-js';
 import OTPVerification from './OTPVerification';
+import ForgotPinModal from './ForgotPinModal';
 import FaceBiometricScanner, {
   FaceMeshOverlay,
   FaceTrackInfo,
@@ -10,10 +11,12 @@ import FaceBiometricScanner, {
 } from './FaceScanner';
 import {
   identifyFaceBiometrics,
+  completeRecovery,
   registerFaceBiometrics,
   requestOtpByEmail,
   verifyOtpCode,
 } from '@/lib/biometricsApi';
+import { createRecoveryProof, unwrapRecoveryKey, wrapRecoveryKey } from '@/utils/cryptoService';
 
 function getOrCreateDeviceId(): string {
   let currentDeviceId = localStorage.getItem('device_id');
@@ -27,7 +30,7 @@ function getOrCreateDeviceId(): string {
   return currentDeviceId;
 }
 
-export default function LoginScreen({ onUnlockSuccess }: { onUnlockSuccess: (key: string) => void }) {
+export default function LoginScreen({ onUnlockSuccess }: { onUnlockSuccess: (key: string, token: string) => void }) {
   const [status, setStatus] = useState<string>('');
   const [modalError, setModalError] = useState<string>('');
 
@@ -50,6 +53,7 @@ export default function LoginScreen({ onUnlockSuccess }: { onUnlockSuccess: (key
   const [loginEmailInput, setLoginEmailInput] = useState('');
   const [isRequestingOtp, setIsRequestingOtp] = useState(false);
   const [showOtpModal, setShowOtpModal] = useState(false);
+  const [pendingOtpChallenge, setPendingOtpChallenge] = useState('');
 
   const [showPinModal, setShowPinModal] = useState(false);
   const [recoveryPinInput, setRecoveryPinInput] = useState('');
@@ -65,6 +69,8 @@ export default function LoginScreen({ onUnlockSuccess }: { onUnlockSuccess: (key
   const [pendingKey, setPendingKey] = useState('');
   const [pendingWallet, setPendingWallet] = useState('');
   const [recoveryEmail, setRecoveryEmail] = useState('');
+  const [recoverySessionToken, setRecoverySessionToken] = useState('');
+  const [showForgotPin, setShowForgotPin] = useState(false);
 
   const emailInputRef = useRef<HTMLInputElement | null>(null);
   const stopLoginScannerRef = useRef<(() => void) | null>(null);
@@ -187,10 +193,11 @@ export default function LoginScreen({ onUnlockSuccess }: { onUnlockSuccess: (key
 
     try {
       const data = await requestOtpByEmail(cleanEmail);
-      setPendingWallet(data.wallet_address);
-      setRecoveryEmail(data.recovery_email || cleanEmail);
+      setPendingWallet('');
+      setPendingOtpChallenge(data.otp_challenge);
+      setRecoveryEmail(cleanEmail);
       setShowOtpModal(true);
-      setStatus("✅ Đã gửi mã OTP 6 số đến email của bạn.");
+      setStatus("Nếu email được liên kết với két, mã xác minh sẽ được gửi đến hộp thư đó.");
     } catch (err: unknown) {
       setStatus(`❌ ${err instanceof Error ? err.message : "Không thể gửi mã OTP."}`);
     } finally {
@@ -211,11 +218,7 @@ export default function LoginScreen({ onUnlockSuccess }: { onUnlockSuccess: (key
     }
 
     try {
-      const bytes = CryptoJS.AES.decrypt(
-        pendingEncryptedRecovery,
-        `${cleanEmail}:${cleanPin}`
-      );
-      const decryptedKey = bytes.toString(CryptoJS.enc.Utf8);
+      const decryptedKey = await unwrapRecoveryKey(pendingEncryptedRecovery, cleanEmail, cleanPin);
 
       if (
         !decryptedKey ||
@@ -229,17 +232,18 @@ export default function LoginScreen({ onUnlockSuccess }: { onUnlockSuccess: (key
       setRecoveryPinInput('');
       setPendingEncryptedRecovery('');
       setStatus("✅ Xác thực Email OTP & Mã PIN riêng thành công! Đang mở két...");
-      executeFinalLogin(decryptedKey, pendingWallet);
+      const proof = await createRecoveryProof(decryptedKey, pendingWallet, recoverySessionToken);
+      const completed = await completeRecovery({ wallet_address: pendingWallet, recovery_token: recoverySessionToken, proof });
+      executeFinalLogin(decryptedKey, pendingWallet, completed.session_token);
     } catch {
       setPinModalError("Mã PIN riêng không chính xác! Vui lòng thử lại.");
     }
   };
 
-  const executeFinalLogin = (activeKey: string, walletAddress: string) => {
+  const executeFinalLogin = (activeKey: string, walletAddress: string, sessionToken: string) => {
     getOrCreateDeviceId();
     localStorage.setItem('wallet_address', walletAddress);
-    sessionStorage.setItem('e2ee_master_key', activeKey);
-    onUnlockSuccess(activeKey);
+    onUnlockSuccess(activeKey, sessionToken);
   };
 
   const submitNewVaultWithFace = async () => {
@@ -276,10 +280,7 @@ export default function LoginScreen({ onUnlockSuccess }: { onUnlockSuccess: (key
       );
 
       const currentDeviceId = getOrCreateDeviceId();
-      const encryptedRecovery = CryptoJS.AES.encrypt(
-        pendingKey,
-        `${cleanEmail}:${cleanPin}`
-      ).toString();
+      const encryptedRecovery = await wrapRecoveryKey(pendingKey, cleanEmail, cleanPin);
 
       const regResult = await registerFaceBiometrics({
         wallet_address: pendingWallet,
@@ -312,7 +313,7 @@ export default function LoginScreen({ onUnlockSuccess }: { onUnlockSuccess: (key
       setNewVaultPin('');
       setModalError('');
       setStatus("✅ Tạo két & xác thực đầy đủ 5 tư thế thành công! Đang mở két...");
-      executeFinalLogin(pendingKey, pendingWallet);
+      executeFinalLogin(pendingKey, pendingWallet, regResult.session_token);
     } catch (err: unknown) {
       const rawMsg =
         err instanceof Error
@@ -423,7 +424,7 @@ export default function LoginScreen({ onUnlockSuccess }: { onUnlockSuccess: (key
 
                     if (result.status === 'success' && result.master_key && result.wallet_address) {
                       setStatus("✅ Nhận diện chính chủ thành công! Đang mở két...");
-                      executeFinalLogin(result.master_key, result.wallet_address);
+                      executeFinalLogin(result.master_key, result.wallet_address, result.session_token || '');
                     } else if (result.status === 'otp_required' && result.wallet_address) {
                       setPendingWallet(result.wallet_address);
                       setRecoveryEmail(result.recovery_email || '');
@@ -437,13 +438,18 @@ export default function LoginScreen({ onUnlockSuccess }: { onUnlockSuccess: (key
                   }}
                 />
 
-                <button
-                  type="button"
-                  onClick={() => emailInputRef.current?.focus()}
-                  className="mt-3 w-full text-center text-xs text-slate-500 hover:text-purple-600 font-medium transition-colors"
-                >
-                  Không quét được khuôn mặt? Mở khóa dự phòng bằng Email OTP →
-                </button>
+                <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => emailInputRef.current?.focus()}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-semibold text-slate-600 shadow-sm transition hover:border-purple-300 hover:text-purple-700"
+                  >Email OTP dự phòng →</button>
+                  <button
+                    type="button"
+                    onClick={() => setShowForgotPin(true)}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-semibold text-slate-600 shadow-sm transition hover:border-purple-300 hover:text-purple-700"
+                  >Quên PIN khôi phục?</button>
+                </div>
               </div>
             </div>
 
@@ -652,6 +658,13 @@ export default function LoginScreen({ onUnlockSuccess }: { onUnlockSuccess: (key
         </div>
       )}
 
+      {showForgotPin && (
+        <ForgotPinModal theme="light" onClose={() => setShowForgotPin(false)} onUnlocked={(key, token) => {
+          setShowForgotPin(false);
+          executeFinalLogin(key, CryptoJS.SHA256(key).toString(), token);
+        }} />
+      )}
+
       {/* MODAL NHẬP MÃ OTP 6 SỐ */}
       {showOtpModal && (
         <div className="fixed inset-0 z-[100000] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
@@ -671,15 +684,17 @@ export default function LoginScreen({ onUnlockSuccess }: { onUnlockSuccess: (key
                   const currentDeviceId = getOrCreateDeviceId();
 
                   const verifyData = await verifyOtpCode({
-                    wallet_address: pendingWallet,
+                    otp_challenge: pendingOtpChallenge,
                     otp_code: code,
                     new_device_id: currentDeviceId,
                   });
 
-                  if (verifyData.requires_pin && verifyData.encrypted_key_recovery) {
+                  if (verifyData.requires_pin && verifyData.encrypted_key_recovery && verifyData.wallet_address && verifyData.recovery_token) {
                     setTimeout(() => {
                       setShowOtpModal(false);
+                      setPendingWallet(verifyData.wallet_address!);
                       setPendingEncryptedRecovery(verifyData.encrypted_key_recovery!);
+                      setRecoverySessionToken(verifyData.recovery_token!);
                       setRecoveryPinInput('');
                       setPinModalError('');
                       setShowPinModal(true);
@@ -688,19 +703,7 @@ export default function LoginScreen({ onUnlockSuccess }: { onUnlockSuccess: (key
                     return true;
                   }
 
-                  if (verifyData.master_key) {
-                    setTimeout(() => {
-                      setShowOtpModal(false);
-                      setStatus("✅ Xác thực OTP thành công! Đang mở két...");
-                      executeFinalLogin(
-                        verifyData.master_key!,
-                        verifyData.wallet_address || pendingWallet
-                      );
-                    }, 800);
-                    return true;
-                  }
-
-                  setStatus("❌ Không nhận được dữ liệu khóa từ máy chủ.");
+                  setStatus("❌ Hồ sơ cũ cần xác thực Face ID để mở két.");
                   return false;
                 } catch (err: unknown) {
                   setStatus(`❌ ${err instanceof Error ? err.message : "OTP không hợp lệ"}`);
@@ -709,7 +712,7 @@ export default function LoginScreen({ onUnlockSuccess }: { onUnlockSuccess: (key
               }}
               onResend={() => {
                 requestOtpByEmail(recoveryEmail)
-                  .then(() => setStatus("✅ Đã gửi lại mã OTP mới."))
+                  .then((data) => { setPendingOtpChallenge(data.otp_challenge); setStatus("✅ Nếu email khớp két, mã xác minh mới sẽ được gửi."); })
                   .catch((err: unknown) =>
                     setStatus(`❌ ${err instanceof Error ? err.message : "Không gửi lại được OTP."}`)
                   );
