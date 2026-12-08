@@ -2,16 +2,18 @@
 
 import React, { useState } from 'react';
 import CryptoJS from 'crypto-js';
+import { unwrapRecoveryKey, wrapRecoveryKey } from '@/utils/cryptoService';
 import { ShieldCheck, KeyRound, Mail, X, CheckCircle2 } from 'lucide-react';
-import { requestOtpByWallet, changeRecoveryPin } from '@/lib/biometricsApi';
+import { requestOtpByWallet, changeRecoveryPin, fetchRecoveryEnvelope } from '@/lib/biometricsApi';
 
 interface ChangePinModalProps {
   isOpen: boolean;
   onClose: () => void;
   masterKey: string;
   walletAddress: string;
-  /** Hàm mở camera quét mặt 1:N của bạn, trả về wallet_address nếu khớp */
-  onVerifyFace1toN: () => Promise<string | null>;
+  sessionToken: string;
+  /** Trả về wallet và token challenge do backend cấp sau liveness thành công. */
+  onVerifyFace1toN: () => Promise<{ walletAddress: string; pinChangeToken: string } | null>;
 }
 
 export default function ChangePinModal({
@@ -19,11 +21,14 @@ export default function ChangePinModal({
   onClose,
   masterKey,
   walletAddress,
+  sessionToken,
   onVerifyFace1toN,
 }: ChangePinModalProps) {
   const [step, setStep] = useState<'FACE' | 'OTP_PIN' | 'DONE'>('FACE');
   const [recoveryEmail, setRecoveryEmail] = useState('');
+  const [pinChangeToken, setPinChangeToken] = useState('');
   const [otpCode, setOtpCode] = useState('');
+  const [currentPin, setCurrentPin] = useState('');
   const [newPin, setNewPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [loading, setLoading] = useState(false);
@@ -36,24 +41,26 @@ export default function ChangePinModal({
     setError('');
     setLoading(true);
     try {
-      const matchedWallet = await onVerifyFace1toN();
-      if (!matchedWallet) {
+      const verified = await onVerifyFace1toN();
+      if (!verified) {
         throw new Error('Xác thực khuôn mặt không thành công.');
       }
-      if (matchedWallet !== walletAddress) {
+      if (verified.walletAddress !== walletAddress) {
         throw new Error('Khuôn mặt không khớp với chủ sở hữu két hiện tại!');
       }
+      if (!verified.pinChangeToken) throw new Error('Thiếu challenge xác thực. Hãy quét lại khuôn mặt.');
 
       // Khớp mặt -> Tự động gửi OTP về Email bảo mật
-      const otpRes = await requestOtpByWallet(walletAddress);
+      const otpRes = await requestOtpByWallet(walletAddress, verified.pinChangeToken);
       if (!otpRes.recovery_email) {
         throw new Error('Két này chưa liên kết Email bảo mật.');
       }
 
       setRecoveryEmail(otpRes.recovery_email);
+      setPinChangeToken(verified.pinChangeToken);
       setStep('OTP_PIN');
-    } catch (err: any) {
-      setError(err.message || 'Lỗi xác thực sinh trắc học.');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Lỗi xác thực sinh trắc học.');
     } finally {
       setLoading(false);
     }
@@ -65,6 +72,11 @@ export default function ChangePinModal({
     setError('');
 
     const cleanPin = newPin.trim();
+    const cleanCurrentPin = currentPin.trim();
+    if (cleanCurrentPin.length < 6) {
+      setError('Vui lòng nhập PIN hiện tại.');
+      return;
+    }
     if (cleanPin.length < 6) {
       setError('Mã PIN mới phải có ít nhất 6 ký tự.');
       return;
@@ -81,21 +93,27 @@ export default function ChangePinModal({
     setLoading(true);
     try {
       const cleanEmail = recoveryEmail.trim().toLowerCase();
+      const vault = await fetchRecoveryEnvelope(walletAddress, sessionToken);
+      if (!vault.encrypted_key_recovery || !vault.recovery_email) {
+        throw new Error('Không thể đọc bản khôi phục của két.');
+      }
+      const oldKey = await unwrapRecoveryKey(vault.encrypted_key_recovery, vault.recovery_email, cleanCurrentPin);
+      if (!oldKey || CryptoJS.SHA256(oldKey).toString() !== walletAddress || oldKey !== masterKey) {
+        throw new Error('PIN hiện tại không chính xác.');
+      }
       // Bọc khóa tại Client -> Server tuyệt đối không biết PIN mới
-      const newEncryptedRecovery = CryptoJS.AES.encrypt(
-        masterKey,
-        `${cleanEmail}:${cleanPin}`
-      ).toString();
+      const newEncryptedRecovery = await wrapRecoveryKey(masterKey, cleanEmail, cleanPin);
 
       await changeRecoveryPin({
         wallet_address: walletAddress,
+        pin_change_token: pinChangeToken,
         otp_code: otpCode.trim(),
         new_encrypted_key_recovery: newEncryptedRecovery,
       });
 
       setStep('DONE');
-    } catch (err: any) {
-      setError(err.message || 'Không thể cập nhật mã PIN.');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Không thể cập nhật mã PIN.');
     } finally {
       setLoading(false);
     }
@@ -104,6 +122,8 @@ export default function ChangePinModal({
   const resetAndClose = () => {
     setStep('FACE');
     setOtpCode('');
+    setPinChangeToken('');
+    setCurrentPin('');
     setNewPin('');
     setConfirmPin('');
     setError('');
@@ -167,6 +187,11 @@ export default function ChangePinModal({
               />
             </div>
 
+            <div>
+              <label className="block text-xs font-semibold mb-1 text-slate-700 dark:text-slate-300">PIN hiện tại</label>
+              <input type="password" autoComplete="off" value={currentPin}
+                onChange={(e) => setCurrentPin(e.target.value)} className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent" required />
+            </div>
             <div>
               <label className="block text-xs font-semibold mb-1 text-slate-700 dark:text-slate-300">
                 Mã PIN mới (tối thiểu 6 ký tự)

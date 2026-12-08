@@ -8,10 +8,12 @@ export default function Home() {
   const [showVideo, setShowVideo] = useState(false);
   // Lưu masterKey 100% trên RAM (React State), tự xóa khi F5 hoặc đóng tab
   const [masterKey, setMasterKey] = useState('');
+  const [sessionToken, setSessionToken] = useState('');
 
   // 1. NẠP CHÌA KHÓA VÀO RAM VÀ BẬT VIDEO KHI MỞ KÉT THÀNH CÔNG
-  const handleUnlockSuccess = (key: string) => {
+  const handleUnlockSuccess = (key: string, token: string) => {
     setMasterKey(key);
+    setSessionToken(token);
     setShowVideo(true);
   };
 
@@ -19,6 +21,7 @@ export default function Home() {
   const handleLock = () => {
     setIsUnlocked(false);
     setMasterKey('');
+    setSessionToken('');
   };
 
   return (
@@ -51,6 +54,7 @@ export default function Home() {
       ) : isUnlocked && !showVideo ? (
         <VaultGallery
           masterKeyString={masterKey}
+          sessionToken={sessionToken}
           onLock={handleLock}
         />
       ) : null}
