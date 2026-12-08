@@ -36,8 +36,8 @@ function App() {
     const wallets: SavedWallet[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (key && key.startsWith('vault_name_')) {
-        const address = key.replace('vault_name_', '');
+      if (key && key.startsWith('vault_key_')) {
+        const address = key.replace('vault_key_', '');
         const name = localStorage.getItem(`vault_name_${address}`) || `Két đuôi ...${address.slice(-6)}`;
         wallets.push({ address, name });
       }
@@ -186,6 +186,7 @@ function App() {
       });
 
       if (resVerify.ok) {
+        localStorage.setItem(`vault_key_${walletAddress}`, masterKeyString);
         localStorage.setItem(`vault_name_${walletAddress}`, customName);
         
         loadSavedWallets(); 
@@ -216,11 +217,13 @@ function App() {
       });
 
       if (resVerify.ok) {
-        if (masterKeyString && CryptoJS.SHA256(masterKeyString).toString() === targetWalletAddress) {
-          await handleUnlockMaster();
-          setStatus("✅ Sinh trắc học hợp lệ. Két đã mở bằng khóa chủ bạn nhập.");
+        const savedKey = localStorage.getItem(`vault_key_${targetWalletAddress}`);
+        if (savedKey) {
+           setSeedWords(savedKey.split(' '));
+           await handleUnlockMaster(savedKey); 
+           setStatus("✅ Đăng nhập sinh trắc học thành công!");
         } else {
-          setStatus("✅ Sinh trắc học hợp lệ. Hãy nhập 5 từ khóa chủ của két này rồi chọn Truy Cập Ví.");
+           setStatus("❌ Dữ liệu khôi phục bị mất, vui lòng đăng nhập bằng tay.");
         }
       } else {
         setStatus("❌ Xác thực chữ ký máy chủ thất bại.");
@@ -310,17 +313,18 @@ function App() {
       }
     }
 
-    if (!window.confirm("⚠️ Xóa vĩnh viễn tệp này khỏi két?")) return;
+    const pass = window.prompt("⚠️ CẢNH BÁO BẢO MẬT\nNhập MẬT KHẨU XÓA HỆ THỐNG:");
+    if (!pass) return;
     
     setStatus(`Đang xác thực và xóa file...`);
     try {
-      const response = await fetch(`https://sinh-trac-hoc-be.onrender.com/delete/${filename}`, { method: 'DELETE' });
+      const response = await fetch(`https://sinh-trac-hoc-be.onrender.com/delete/${filename}?delete_pass=${encodeURIComponent(pass)}`, { method: 'DELETE' });
       if (response.ok) {
         setImages(prevImages => prevImages.filter(img => img.filename !== filename));
         setSelectedFiles(prev => prev.filter(f => f !== filename)); 
         setStatus("✅ Đã xóa file vĩnh viễn!");
-      } else {
-        setStatus("❌ Máy chủ từ chối xóa. Hãy mở két bằng phiên bản Hush hiện hành rồi thử lại.");
+      } else if (response.status === 403) {
+        alert("❌ SAI MẬT KHẨU XÓA HỆ THỐNG!");
       }
     } catch (error) {
       setStatus("❌ Lỗi kết nối khi xóa!");
@@ -355,8 +359,8 @@ function App() {
 
       await fetch('https://sinh-trac-hoc-be.onrender.com/upload', { method: 'POST', body: formData });
       
-      const deleteResponse = await fetch(`https://sinh-trac-hoc-be.onrender.com/delete/${item.filename}`, { method: 'DELETE' });
-      if (!deleteResponse.ok) throw new Error('Máy chủ từ chối xóa tệp cũ. Hãy mở két bằng phiên bản Hush hiện hành.');
+      const sysDeletePass = import.meta.env.VITE_DELETE_PASSWORD || 'admin123';
+      await fetch(`https://sinh-trac-hoc-be.onrender.com/delete/${item.filename}?delete_pass=${sysDeletePass}`, { method: 'DELETE' });
 
       setStatus("✅ Đã chuyển đổi trạng thái thành công!");
       handleUnlockMaster(); 

@@ -468,8 +468,7 @@ export async function captureVerifiedPoseFrames(
 /** Chụp cặp ảnh trước/sau khi nháy đèn màn hình toàn màn hình */
 export async function captureFlashPair(
   videoEl: HTMLVideoElement | null,
-  setFlashColor: (color: string | null) => void,
-  chosen: string
+  setFlashColor: (color: string | null) => void
 ): Promise<FlashPairResult | null> {
   if (!videoEl || videoEl.readyState < 2 || videoEl.videoWidth === 0) return null;
   const canvas = document.createElement('canvas');
@@ -477,6 +476,9 @@ export async function captureFlashPair(
   canvas.height = videoEl.videoHeight;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
+
+  const colors = ['#0055ff', '#ff1e56', '#00e676'];
+  const chosen = colors[Math.floor(Math.random() * colors.length)];
 
   ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
   const preFlash = stripBase64Prefix(canvas.toDataURL('image/jpeg', 0.92));
@@ -603,22 +605,22 @@ export default function FaceBiometricScanner({
 
     try {
       setIsScanning(true);
-      // Capture liveness while the user is still facing the camera. The pose
-      // challenges below can leave the head turned or off-center, while the
-      // server evaluates the flash response in the center of the frame.
-      const challenge = await fetchBiometricNonce();
-      const flashData = await captureFlashPair(videoRef.current, setFlashColor, challenge.flash_color);
-      const frames = await captureVerifiedPoseFrames(
-        videoRef.current,
-        () => latestTrackRef.current,
-        'login',
-        ({ stepLabel, statusText, progress }) => {
-          setPoseStepLabel(stepLabel);
-          setScanProgress(progress);
-          if (statusText) onStatusChange?.(statusText);
-        }
-      );
-      await onScanComplete({ frames, nonce: challenge.nonce, flashData }, stopCamera);
+      const [nonce, frames] = await Promise.all([
+        fetchBiometricNonce(),
+        captureVerifiedPoseFrames(
+          videoRef.current,
+          () => latestTrackRef.current,
+          'login',
+          ({ stepLabel, statusText, progress }) => {
+            setPoseStepLabel(stepLabel);
+            setScanProgress(progress);
+            if (statusText) onStatusChange?.(statusText);
+          }
+        ),
+      ]);
+
+      const flashData = await captureFlashPair(videoRef.current, setFlashColor);
+      await onScanComplete({ frames, nonce, flashData }, stopCamera);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Không thể quét khuôn mặt.';
       onError?.(msg);

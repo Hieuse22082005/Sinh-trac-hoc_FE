@@ -1,30 +1,25 @@
 "use client";
 import { useState, useEffect, useRef } from 'react';
 import CryptoJS from 'crypto-js';
-import { encryptFile, decryptFile, unwrapRecoveryKey, wrapRecoveryKey } from '../utils/cryptoService';
+import { encryptFile, decryptFile } from '../utils/cryptoService';
 import { generateBlurredThumbnail } from '../utils/mediaHelper';
 import type { SecureImage } from '../types';
-import { ShieldCheck, KeyRound, CircleHelp } from "lucide-react";
+import { ShieldCheck, KeyRound } from "lucide-react";
 import { supabase } from '@/lib/supabaseClient';
 import FaceBiometricScanner from './FaceScanner';
-import ForgotPinModal from './ForgotPinModal';
 import {
   identifyFaceBiometrics,
   requestOtpByWallet,
   changeRecoveryPin,
-  fetchRecoveryEnvelope,
-  requestEmailChangeOtp,
-  API_BASE_URL,
 } from '@/lib/biometricsApi';
 
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'https://sinh-trac-hoc-be.onrender.com';
 const AUTO_LOCK_TIMEOUT = 3 * 60 * 1000;
-const MIN_PRIVATE_MEDIA_PASSWORD_LENGTH = 12;
 
 interface TrashItem { filename: string; deletedAt: number; }
 interface ExtendedSecureImage extends SecureImage { originalThumb?: string | null; }
 
-export default function VaultGallery({ masterKeyString, sessionToken, onLock }: { masterKeyString: string, sessionToken: string, onLock: () => void }) {
-  const authHeaders = { Authorization: 'Bearer ' + sessionToken };
+export default function VaultGallery({ masterKeyString, onLock }: { masterKeyString: string, onLock: () => void }) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [tappedCard, setTappedCard] = useState<string | null>(null);
 
@@ -33,13 +28,13 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
   const [status, setStatus] = useState<string>('');
   const [isUploadPrivate, setIsUploadPrivate] = useState<boolean>(false);
   const [uploadLevel2Key, setUploadLevel2Key] = useState<string>('');
-
+  
   const [viewingImage, setViewingImage] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [activeTab, setActiveTab] = useState<string>('all');
-  const [favorites, setFavorites] = useState<string[]>([]);
-  const [trashList, setTrashList] = useState<TrashItem[]>([]);
-  const [collections, setCollections] = useState<Record<string, string[]>>({});
+  const [searchQuery, setSearchQuery] = useState(''); 
+  const [activeTab, setActiveTab] = useState<string>('all'); 
+  const [favorites, setFavorites] = useState<string[]>([]); 
+  const [trashList, setTrashList] = useState<TrashItem[]>([]); 
+  const [collections, setCollections] = useState<Record<string, string[]>>({}); 
   const [aliases, setAliases] = useState<Record<string, string>>({});
   const [vaultName] = useState<string>('TEAM 5');
   const [selectedFiles, setSelectedFiles] = useState<string[]>([]);
@@ -47,12 +42,10 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
 
   // State cho Modal Đổi Mã PIN
   const [isChangePinOpen, setIsChangePinOpen] = useState(false);
-  const [isForgotPinOpen, setIsForgotPinOpen] = useState(false);
   const [pinStep, setPinStep] = useState<'FACE' | 'OTP_PIN' | 'DONE'>('FACE');
   const [pinChangeToken, setPinChangeToken] = useState('');
   const [pinRecoveryEmail, setPinRecoveryEmail] = useState('');
   const [pinOtpCode, setPinOtpCode] = useState('');
-  const [currentRecoveryPin, setCurrentRecoveryPin] = useState('');
   const [newRecoveryPin, setNewRecoveryPin] = useState('');
   const [confirmRecoveryPin, setConfirmRecoveryPin] = useState('');
   const [showNewPinText, setShowNewPinText] = useState(false);
@@ -66,7 +59,7 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
   }>({ isOpen: false, message: '', isPassword: false, defaultValue: '', resolve: null });
   const [promptInput, setPromptInput] = useState('');
   const [showPasswordToggle, setShowPasswordToggle] = useState(false);
-
+  
   const fileInputRef = useRef<HTMLInputElement>(null);
   const walletAddress = CryptoJS.SHA256(masterKeyString).toString();
 
@@ -114,7 +107,7 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
 
   const askPrompt = (message: string, isPassword = false, defaultValue = ""): Promise<string | null> => {
     setPromptInput(defaultValue);
-    setShowPasswordToggle(!isPassword);
+    setShowPasswordToggle(!isPassword); 
     return new Promise((resolve) => {
       setPromptData({ isOpen: true, message, isPassword, defaultValue, resolve });
     });
@@ -151,7 +144,6 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
     setPinChangeToken('');
     setPinRecoveryEmail('');
     setPinOtpCode('');
-    setCurrentRecoveryPin('');
     setNewRecoveryPin('');
     setConfirmRecoveryPin('');
     setShowNewPinText(false);
@@ -164,13 +156,6 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
     setIsChangePinOpen(false);
     setPinLoading(false);
     setPinError('');
-    setPinStep('FACE');
-    setPinChangeToken('');
-    setPinRecoveryEmail('');
-    setPinOtpCode('');
-    setCurrentRecoveryPin('');
-    setNewRecoveryPin('');
-    setConfirmRecoveryPin('');
   };
 
   const handleResendPinOtp = async () => {
@@ -178,7 +163,7 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
     setPinResendingOtp(true);
     setPinError('');
     try {
-      await requestOtpByWallet(walletAddress, pinChangeToken);
+      await requestOtpByWallet(walletAddress);
       showStatus(`✅ Đã gửi lại mã OTP mới tới ${pinRecoveryEmail}`);
     } catch (err: unknown) {
       setPinError(err instanceof Error ? err.message : 'Không thể gửi lại mã OTP.');
@@ -199,10 +184,6 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
       setPinError('Vui lòng nhập đủ 6 chữ số mã OTP.');
       return;
     }
-    if (currentRecoveryPin.trim().length < 6) {
-      setPinError('Vui lòng nhập PIN khôi phục hiện tại.');
-      return;
-    }
     if (cleanPin.length < 6) {
       setPinError('Mã PIN mới phải có ít nhất 6 ký tự hoặc chữ số.');
       return;
@@ -215,18 +196,10 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
     setPinLoading(true);
     try {
       const cleanEmail = pinRecoveryEmail.trim().toLowerCase();
-      const currentVault = await fetchRecoveryEnvelope(walletAddress, sessionToken);
-      if (!currentVault.encrypted_key_recovery || !currentVault.recovery_email) {
-        throw new Error('Không thể đọc bản khôi phục của két.');
-      }
-      if (currentVault.encrypted_key_recovery.startsWith('gAAAAAB')) {
-        throw new Error('Hồ sơ đang dùng bản khôi phục cũ không hỗ trợ kiểm tra PIN này. Dùng “Quên PIN?” để xác thực lại bằng khuôn mặt và OTP.');
-      }
-      const decryptedCurrentKey = await unwrapRecoveryKey(currentVault.encrypted_key_recovery, currentVault.recovery_email, currentRecoveryPin.trim());
-      if (!decryptedCurrentKey || CryptoJS.SHA256(decryptedCurrentKey).toString() !== walletAddress || decryptedCurrentKey !== masterKeyString) {
-        throw new Error('PIN hiện tại không chính xác.');
-      }
-      const newEncryptedRecovery = await wrapRecoveryKey(masterKeyString, cleanEmail, cleanPin);
+      const newEncryptedRecovery = CryptoJS.AES.encrypt(
+        masterKeyString,
+        `${cleanEmail}:${cleanPin}`
+      ).toString();
 
       await changeRecoveryPin({
         wallet_address: walletAddress,
@@ -245,7 +218,12 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
   };
 
   const downloadBlobFromVault = async (filename: string): Promise<Blob> => {
-    const proxyRes = await fetch(`${API_BASE_URL}/download/${encodeURIComponent(filename)}`, { headers: authHeaders });
+    const { data: { publicUrl } } = supabase.storage.from('vault_images').getPublicUrl(filename);
+    const publicRes = await fetch(publicUrl);
+    if (publicRes.ok) {
+      return await publicRes.blob();
+    }
+    const proxyRes = await fetch(`${API_BASE_URL}/download/${encodeURIComponent(filename)}`);
     if (!proxyRes.ok) {
       throw new Error(`Không thể tải tệp (${proxyRes.status})`);
     }
@@ -254,7 +232,7 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
 
   const fetchImages = async () => {
     try {
-      const res = await fetch(`${API_BASE_URL}/photos?wallet_address=${walletAddress}`, { headers: authHeaders });
+      const res = await fetch(`${API_BASE_URL}/photos?wallet_address=${walletAddress}`);
       const data = await res.json();
       const processedImages: ExtendedSecureImage[] = [];
       for (const item of (data.photos || [])) {
@@ -267,7 +245,7 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
         } else {
           try {
             const blob = await downloadBlobFromVault(item.filename);
-            const base64Data = await decryptFile(blob, masterKeyString, item.sha256_hash);
+            const base64Data = await decryptFile(blob, masterKeyString);
             processedImages.push({ filename: item.filename, src: base64Data, thumb: null, originalThumb: null, is_private: false });
           } catch {}
         }
@@ -284,7 +262,7 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
   useEffect(() => {
     let timeoutId: ReturnType<typeof setTimeout>;
     const resetTimer = () => { clearTimeout(timeoutId); timeoutId = setTimeout(() => { onLock(); }, AUTO_LOCK_TIMEOUT); };
-    resetTimer();
+    resetTimer(); 
     window.addEventListener('mousemove', resetTimer); window.addEventListener('keydown', resetTimer); window.addEventListener('click', resetTimer);
     return () => { clearTimeout(timeoutId); window.removeEventListener('mousemove', resetTimer); window.removeEventListener('keydown', resetTimer); window.removeEventListener('click', resetTimer); };
   }, [onLock]);
@@ -349,7 +327,13 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
     showStatus("Đang kiểm tra dữ liệu Két...", 0);
 
     try {
-      const existing = await fetchRecoveryEnvelope(walletAddress, sessionToken);
+      const { data: existing, error: checkError } = await supabase
+        .from('passkeys')
+        .select('recovery_email, encrypted_key_recovery')
+        .eq('wallet_address', walletAddress)
+        .maybeSingle();
+
+      if (checkError) throw new Error(checkError.message);
 
       let otpCode: string | null = null;
 
@@ -364,7 +348,19 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
 
         showStatus("Đang gửi mã OTP đến email cũ...", 0);
 
-        await requestEmailChangeOtp(walletAddress, sessionToken);
+        const sendRes = await fetch(`${API_BASE_URL}/request-otp`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: existing.recovery_email,
+            wallet_address: walletAddress,
+          }),
+        });
+        if (!sendRes.ok) {
+          const errOtp = await sendRes.json().catch(() => ({}));
+          showStatus(`❌ ${errOtp.detail || 'Không thể gửi mã OTP tới email cũ!'}`);
+          return;
+        }
 
         otpCode = await askPrompt(
           `Nhập mã OTP 6 số vừa được gửi đến email ${existing.recovery_email}:`,
@@ -407,7 +403,11 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
         !existing.encrypted_key_recovery.startsWith('gAAAAAB')
       ) {
         try {
-          const checkKey = await unwrapRecoveryKey(existing.encrypted_key_recovery, existing.recovery_email, cleanPin);
+          const checkBytes = CryptoJS.AES.decrypt(
+            existing.encrypted_key_recovery,
+            `${existing.recovery_email.trim().toLowerCase()}:${cleanPin}`
+          );
+          const checkKey = checkBytes.toString(CryptoJS.enc.Utf8);
           if (checkKey !== masterKeyString) {
             showStatus("❌ Mã PIN riêng hiện tại không chính xác!");
             return;
@@ -418,14 +418,17 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
         }
       }
 
-      const newEncryptedRecovery = await wrapRecoveryKey(masterKeyString, cleanNewEmail, cleanPin);
+      const newEncryptedRecovery = CryptoJS.AES.encrypt(
+        masterKeyString,
+        `${cleanNewEmail}:${cleanPin}`
+      ).toString();
 
       showStatus("Đang xác thực & cập nhật Email mới...", 0);
       const currentDeviceId = localStorage.getItem('device_id');
 
       const changeRes = await fetch(`${API_BASE_URL}/change-recovery-email`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           wallet_address: walletAddress,
           old_email: existing?.recovery_email || null,
@@ -463,8 +466,7 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
     encryptedThumb: string
   ): Promise<string> => {
     const presignRes = await fetch(
-      `${API_BASE_URL}/upload/presigned-url?wallet_address=${encodeURIComponent(walletAddress)}`,
-      { headers: authHeaders }
+      `${API_BASE_URL}/upload/presigned-url?wallet_address=${encodeURIComponent(walletAddress)}`
     );
     if (!presignRes.ok) {
       throw new Error(`Không lấy được quyền tải lên (${presignRes.status})`);
@@ -498,7 +500,7 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
     const sha256Hash = await computeBlobSha256(encryptedBlob);
     const metaRes = await fetch(`${API_BASE_URL}/upload/metadata`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...authHeaders },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         filename: savedFilename,
         wallet_address: walletAddress,
@@ -520,13 +522,10 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
   const uploadSingleFile = async (file: File, baseName: string) => {
     try {
       const keyToUse = isUploadPrivate ? uploadLevel2Key : masterKeyString;
-      if (isUploadPrivate && keyToUse.length < MIN_PRIVATE_MEDIA_PASSWORD_LENGTH) {
-        throw new Error(`Mật khẩu khóa ảnh cần tối thiểu ${MIN_PRIVATE_MEDIA_PASSWORD_LENGTH} ký tự.`);
-      }
       showStatus(`Đang mã hóa ${file.name}... (Sẽ hơi lâu vì bảo mật E2EE)`, 0);
       const encryptedBlob = await encryptFile(file, keyToUse);
       let encryptedThumb = '';
-
+      
       if (isUploadPrivate) {
         const isImage = file.type.startsWith('image/') || /\.(jpg|jpeg|png|gif|webp|heic|bmp)$/i.test(file.name);
         if (isImage) {
@@ -536,7 +535,7 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
           } catch {}
         }
       }
-
+      
       let finalFileName = baseName;
       if (!finalFileName.includes('.') && file.name.includes('.')) {
         const ext = file.name.substring(file.name.lastIndexOf('.'));
@@ -553,7 +552,7 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
       });
 
       return true;
-    } catch (error) {
+    } catch (error) { 
       showStatus(`❌ Lỗi tải lên: ${error instanceof Error ? error.message : 'File quá nặng hoặc rớt mạng!'}`, 5000);
       return false;
     }
@@ -562,9 +561,9 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
   const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
-
-    if (isUploadPrivate && uploadLevel2Key.length < MIN_PRIVATE_MEDIA_PASSWORD_LENGTH) {
-      alert(`Mật khẩu khóa ảnh cần tối thiểu ${MIN_PRIVATE_MEDIA_PASSWORD_LENGTH} ký tự.`);
+    
+    if (isUploadPrivate && !uploadLevel2Key) {
+      alert("Vui lòng nhập mật khẩu tuyệt mật bên dưới trước khi chọn file!");
       if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
@@ -573,7 +572,7 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
 
     if (totalFiles === 1) {
       const file = files[0];
-      if (file.size > 30 * 1024 * 1024) {
+      if (file.size > 30 * 1024 * 1024) { 
          const confirmLarge = window.confirm(`⚠️ Video này rất nặng (${(file.size / 1024 / 1024).toFixed(1)}MB).\n\nQuá trình mã hóa sẽ tốn nhiều RAM và Storage có thể từ chối nếu vượt giới hạn gói miễn phí. Bạn vẫn muốn thử chứ?`);
          if (!confirmLarge) {
             if (fileInputRef.current) fileInputRef.current.value = '';
@@ -584,12 +583,12 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
       const userInput = await askPrompt("Nhập tên hiển thị cho file (Hoặc để trống để dùng tên gốc):", false, file.name);
       if (userInput === null) {
         if (fileInputRef.current) fileInputRef.current.value = '';
-        return;
+        return; 
       }
-
+      
       const isSuccess = await uploadSingleFile(file, userInput.trim() || file.name);
       if (isSuccess) {
-         showStatus("✅ Đã niêm phong!");
+         showStatus("✅ Đã niêm phong!"); 
          fetchImages();
       }
     } else {
@@ -606,16 +605,12 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
          showStatus(`❌ Thất bại: Không có file nào được tải lên.`, 5000);
       }
     }
-
+    
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const handleChangePrivacy = async (item: ExtendedSecureImage, makePrivate: boolean, newPassword?: string) => {
     try {
-      if (makePrivate && (!newPassword || newPassword.length < MIN_PRIVATE_MEDIA_PASSWORD_LENGTH)) {
-        showStatus(`❌ Mật khẩu khóa ảnh cần tối thiểu ${MIN_PRIVATE_MEDIA_PASSWORD_LENGTH} ký tự.`, 5000);
-        return;
-      }
       showStatus("Đang xử lý...", 0);
       let fileObj: File;
       if (item.src) {
@@ -627,7 +622,7 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
       const keyToUse = makePrivate ? newPassword! : masterKeyString;
       const encryptedBlob = await encryptFile(fileObj, keyToUse);
       let encryptedThumb = '';
-
+      
       if (makePrivate) {
         const isImage = fileObj.type.startsWith('image/') || /\.(jpg|jpeg|png|gif|webp|heic|bmp)$/i.test(item.filename);
         if (isImage) {
@@ -637,7 +632,7 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
            } catch {}
         }
       }
-
+      
       const newFilename = await uploadEncryptedBlobToVault(encryptedBlob, makePrivate, encryptedThumb);
       const currentAlias = aliases[item.filename] || item.filename;
       if (newFilename) {
@@ -647,12 +642,13 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
          localStorage.setItem(`aliases_${walletAddress}`, JSON.stringify(newAliases));
       }
 
-      await fetch(`${API_BASE_URL}/delete/${item.filename}`, { method: 'DELETE', headers: authHeaders });
-
-      fetchImages();
+      const sysDeletePass = process.env.NEXT_PUBLIC_DELETE_PASSWORD || '22082005';
+      await fetch(`${API_BASE_URL}/delete/${item.filename}?delete_pass=${encodeURIComponent(sysDeletePass)}`, { method: 'DELETE' });
+      
+      fetchImages(); 
       showStatus(makePrivate ? "✅ Đã khóa tuyệt mật!" : "✅ Đã chuyển thành thông thường!");
-    } catch {
-      showStatus("❌ Lỗi chuyển đổi!");
+    } catch { 
+      showStatus("❌ Lỗi chuyển đổi!"); 
     }
   };
 
@@ -680,7 +676,7 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
   const handleSoftDelete = async (filename: string) => {
     const pass = await askPrompt("🔒 NHẬP MẬT KHẨU HỆ THỐNG để chuyển file vào Thùng rác:", true);
     if (!pass) return;
-
+    localStorage.setItem('sys_del_pass', pass); 
     const newTrash = [...trashList, { filename, deletedAt: Date.now() }];
     setTrashList(newTrash);
     localStorage.setItem(`trash_${walletAddress}`, JSON.stringify(newTrash));
@@ -699,25 +695,25 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
 
   const handleHardDelete = async (filename: string) => {
     if (!window.confirm("⚠️ Xóa vĩnh viễn file này khỏi máy chủ? KHÔNG THỂ KHÔI PHỤC!")) return;
-    const pass = await askPrompt("Nhập MẬT KHẨU HỆ THỐNG để xóa:", true);
+    const pass = localStorage.getItem('sys_del_pass') || await askPrompt("Nhập MẬT KHẨU HỆ THỐNG để xóa:", true);
     if (!pass) return;
-
+    
     try {
-      const response = await fetch(`${API_BASE_URL}/delete/${filename}`, { method: 'DELETE', headers: authHeaders });
+      const response = await fetch(`${API_BASE_URL}/delete/${filename}?delete_pass=${encodeURIComponent(pass)}`, { method: 'DELETE' });
       if (response.ok) {
-
+        localStorage.setItem('sys_del_pass', pass); 
         setImages(prev => prev.filter(img => img.filename !== filename));
         const remainingTrash = trashList.filter(t => t.filename !== filename);
         setTrashList(remainingTrash);
         localStorage.setItem(`trash_${walletAddress}`, JSON.stringify(remainingTrash));
         showStatus("✅ Đã xóa vĩnh viễn!");
       } else {
-        localStorage.removeItem('sys_del_pass');
+        localStorage.removeItem('sys_del_pass'); 
         if (response.status === 403) {
           showStatus("❌ Sai mật khẩu hệ thống! Vui lòng thử lại.");
         } else {
           const errData = await response.json();
-          alert(`LỖI MÁY CHỦ: ${errData.detail}`);
+          alert(`LỖI MÁY CHỦ: ${errData.detail}`); 
           showStatus("❌ Lỗi hệ thống, xem thông báo!");
         }
       }
@@ -744,16 +740,16 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
   const handleBatchDelete = async () => {
     if (activeTab === 'trash') {
       if (!window.confirm(`⚠️ CHẮC CHẮN TIÊU HỦY VĨNH VIỄN ${selectedFiles.length} FILE NÀY?`)) return;
-      const pass = await askPrompt("Nhập MẬT KHẨU HỆ THỐNG để xóa:", true);
+      const pass = localStorage.getItem('sys_del_pass') || await askPrompt("Nhập MẬT KHẨU HỆ THỐNG để xóa:", true);
       if (!pass) return;
       showStatus(`Đang tiêu hủy ${selectedFiles.length} file...`, 0);
-
+      
       let hasError = false;
       let lastErrorMessage = "";
 
       for (const filename of selectedFiles) {
         try {
-          const response = await fetch(`${API_BASE_URL}/delete/${filename}`, { method: 'DELETE', headers: authHeaders });
+          const response = await fetch(`${API_BASE_URL}/delete/${filename}?delete_pass=${encodeURIComponent(pass)}`, { method: 'DELETE' });
           if (response.ok) {
              setImages(prev => prev.filter(img => img.filename !== filename));
              setTrashList(prev => prev.filter(t => t.filename !== filename));
@@ -766,18 +762,18 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
                lastErrorMessage = `Lỗi Server: ${errData.detail}`;
              }
           }
-        } catch {
-           hasError = true;
+        } catch { 
+           hasError = true; 
            lastErrorMessage = "Mất kết nối Server!";
         }
       }
 
       if (hasError) {
-         localStorage.removeItem('sys_del_pass');
-         alert(lastErrorMessage);
+         localStorage.removeItem('sys_del_pass'); 
+         alert(lastErrorMessage); 
          showStatus("❌ Có lỗi xảy ra khi tiêu hủy!");
       } else {
-
+         localStorage.setItem('sys_del_pass', pass);
          const remainingTrash = trashList.filter(t => !selectedFiles.includes(t.filename));
          setSelectedFiles([]);
          localStorage.setItem(`trash_${walletAddress}`, JSON.stringify(remainingTrash));
@@ -786,7 +782,7 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
     } else {
       const pass = await askPrompt(`🔒 NHẬP MẬT KHẨU HỆ THỐNG để chuyển ${selectedFiles.length} file vào Thùng rác:`, true);
       if (!pass) return;
-
+      localStorage.setItem('sys_del_pass', pass);
       const newTrash = [...trashList];
       for (const filename of selectedFiles) {
         if (!newTrash.some(t => t.filename === filename)) newTrash.push({ filename, deletedAt: Date.now() });
@@ -848,13 +844,13 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
       <div className={`absolute bottom-[-20%] right-[-10%] w-[800px] h-[800px] rounded-full blur-[140px] pointer-events-none transition-colors duration-1000 z-0 ${isDark ? 'bg-blue-900/15' : 'bg-indigo-300/20'}`} />
 
       {isMobileMenuOpen && (
-        <div
-          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[9990] md:hidden transition-opacity"
-          onClick={() => setIsMobileMenuOpen(false)}
+        <div 
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[9990] md:hidden transition-opacity" 
+          onClick={() => setIsMobileMenuOpen(false)} 
         />
       )}
 
-      <aside
+      <aside 
         className={`fixed inset-y-0 left-0 z-[9999] w-64 transform ${isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full'} md:relative md:translate-x-0 shrink-0 border-r flex flex-col pt-8 overflow-y-auto custom-scrollbar backdrop-blur-2xl transition-transform duration-300 ${sidebarBg}`}
         onClick={(e) => e.stopPropagation()}
       >
@@ -875,8 +871,8 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
             </div>
 
             <div className="flex flex-col gap-4 relative z-10">
-              <button
-                onClick={(e) => { e.stopPropagation(); setActiveTab('all'); setIsMobileMenuOpen(false); }}
+              <button 
+                onClick={(e) => { e.stopPropagation(); setActiveTab('all'); setIsMobileMenuOpen(false); }} 
                 className="group flex items-center w-full cursor-pointer relative transition-transform duration-200 hover:translate-x-2"
               >
                 <div className={`w-8 h-8 shrink-0 border-[3px] flex items-center justify-center mr-4 transition-all duration-300 ${activeTab === 'all' ? 'border-[#e63946] bg-[#e63946]' : (isDark ? 'border-white bg-transparent' : 'border-[#1a1a1a] bg-transparent')}`}>
@@ -886,8 +882,8 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
                 <span className={`text-xs font-mono opacity-60 font-bold ${activeTab === 'all' ? 'text-[#e63946]' : (isDark ? 'text-white' : 'text-[#1a1a1a]')}`}>{images.length - trashList.length}</span>
               </button>
 
-              <button
-                onClick={(e) => { e.stopPropagation(); handleCreateCollection(); setIsMobileMenuOpen(false); }}
+              <button 
+                onClick={(e) => { e.stopPropagation(); handleCreateCollection(); setIsMobileMenuOpen(false); }} 
                 className="group flex items-center w-full cursor-pointer relative transition-transform duration-200 hover:translate-x-2"
               >
                 <div className={`w-8 h-8 shrink-0 border-[3px] flex items-center justify-center mr-4 transition-all duration-300 group-hover:border-[#4a90e2] group-hover:bg-[#4a90e2] ${isDark ? 'border-white bg-transparent' : 'border-[#1a1a1a] bg-transparent'}`}>
@@ -898,8 +894,8 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
 
               {Object.keys(collections).map(col => (
                 <div key={col} className="group/col relative flex items-center w-full transition-transform duration-200 hover:translate-x-2">
-                    <button
-                      onClick={(e) => { e.stopPropagation(); setActiveTab(col); setIsMobileMenuOpen(false); }}
+                    <button 
+                      onClick={(e) => { e.stopPropagation(); setActiveTab(col); setIsMobileMenuOpen(false); }} 
                       className="flex items-center flex-1 cursor-pointer"
                     >
                       <div className={`w-8 h-8 shrink-0 border-[3px] flex items-center justify-center mr-4 transition-all duration-300 ${activeTab === col ? 'border-[#4a90e2] bg-[#4a90e2]' : (isDark ? 'border-white bg-transparent' : 'border-[#1a1a1a] bg-transparent')}`}>
@@ -912,8 +908,8 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
                 </div>
               ))}
 
-              <button
-                onClick={(e) => { e.stopPropagation(); setActiveTab('favorites'); setIsMobileMenuOpen(false); }}
+              <button 
+                onClick={(e) => { e.stopPropagation(); setActiveTab('favorites'); setIsMobileMenuOpen(false); }} 
                 className="group flex items-center w-full cursor-pointer relative transition-transform duration-200 hover:translate-x-2 mt-4"
               >
                 <div className={`w-8 h-8 shrink-0 border-[3px] flex items-center justify-center mr-4 transition-all duration-300 ${activeTab === 'favorites' ? 'border-[#fcbf49] bg-[#fcbf49]' : (isDark ? 'border-white bg-transparent' : 'border-[#1a1a1a] bg-transparent')}`}>
@@ -923,8 +919,8 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
                 <span className={`text-xs font-mono opacity-60 font-bold ${activeTab === 'favorites' ? 'text-[#fcbf49]' : (isDark ? 'text-white' : 'text-[#1a1a1a]')}`}>{favorites.length}</span>
               </button>
 
-              <button
-                onClick={(e) => { e.stopPropagation(); setActiveTab('trash'); setIsMobileMenuOpen(false); }}
+              <button 
+                onClick={(e) => { e.stopPropagation(); setActiveTab('trash'); setIsMobileMenuOpen(false); }} 
                 className="group flex items-center w-full cursor-pointer relative transition-transform duration-200 hover:translate-x-2"
               >
                 <div className={`w-8 h-8 shrink-0 border-[3px] flex items-center justify-center mr-4 transition-all duration-300 ${activeTab === 'trash' ? 'border-[#ef476f] bg-[#ef476f]' : (isDark ? 'border-white bg-transparent' : 'border-[#1a1a1a] bg-transparent')}`}>
@@ -941,8 +937,8 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
         <main className="flex-1 flex flex-col relative h-screen w-full">
           <header className={`h-auto md:h-16 flex flex-col md:flex-row items-center justify-between px-4 md:px-8 py-3 md:py-0 shrink-0 border-b backdrop-blur-xl transition-colors duration-500 gap-3 md:gap-0 relative overflow-hidden ${headerBg}`}>
             <div className="flex items-center gap-3 w-full md:w-96 z-10">
-              <button
-                onClick={() => setIsMobileMenuOpen(true)}
+              <button 
+                onClick={() => setIsMobileMenuOpen(true)} 
                 className={`md:hidden flex items-center justify-center p-2.5 rounded-xl border transition-all active:scale-95 shrink-0 z-50 ${isDark ? 'bg-white/5 border-white/10 text-slate-300' : 'bg-white border-slate-200 text-slate-600 shadow-sm'}`}
               >
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
@@ -981,8 +977,8 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
               <button onClick={toggleTheme} className={`w-8 h-8 md:w-10 md:h-10 shrink-0 rounded-full flex items-center justify-center transition-all hover:scale-110 active:scale-90 shadow-md border ${isDark ? 'bg-white/5 border-white/10 text-yellow-300 hover:bg-white/10' : 'bg-white border-slate-200 text-indigo-500 hover:bg-slate-50'}`} title="Đổi giao diện">
                 {isDark ? '🌞' : '🌙'}
               </button>
-
-              <button
+              
+              <button 
                 onClick={handleRegisterEmail}
                 className="group relative flex items-center h-9 md:h-10 px-3 md:px-4 rounded-xl bg-[#212121] hover:bg-black text-white text-[11px] md:text-xs font-extrabold cursor-pointer border-none transition-all duration-300 active:scale-95 shadow-md overflow-hidden"
               >
@@ -994,29 +990,17 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
                 <span className="pl-5 md:pl-7 opacity-100 group-hover:opacity-0 transition-opacity duration-300 whitespace-nowrap relative z-0">Email OTP</span>
               </button>
 
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={openChangePinModal}
-                  className="group relative flex items-center h-9 md:h-10 px-3 md:px-4 rounded-xl bg-[#212121] hover:bg-black text-white text-[11px] md:text-xs font-extrabold cursor-pointer border-none transition-all duration-300 active:scale-95 shadow-md overflow-hidden"
-                >
-                  <div className="absolute left-3 md:left-4 group-hover:left-1/2 group-hover:-translate-x-1/2 transition-all duration-500 flex items-center justify-center z-10">
-                    <KeyRound className="w-4 h-4 md:w-5 md:h-5 text-[#9b9999] group-hover:text-white transition-all duration-500 group-hover:scale-125" />
-                  </div>
-                  <span className="pl-5 md:pl-7 whitespace-nowrap relative z-0">Đổi mã PIN</span>
-                </button>
-                <button
-                  onClick={() => setIsForgotPinOpen(true)}
-                  title="Đặt lại PIN khôi phục"
-                  className="group relative flex items-center h-9 md:h-10 px-3 md:px-4 rounded-xl bg-[#212121] hover:bg-black text-white text-[11px] md:text-xs font-extrabold cursor-pointer border-none transition-all duration-300 active:scale-95 shadow-md overflow-hidden"
-                >
-                  <div className="absolute left-3 md:left-4 group-hover:left-1/2 group-hover:-translate-x-1/2 transition-all duration-500 flex items-center justify-center z-10">
-                    <CircleHelp className="w-4 h-4 md:w-5 md:h-5 text-[#9b9999] group-hover:text-white transition-all duration-500 group-hover:scale-125" />
-                  </div>
-                  <span className="pl-5 md:pl-7 whitespace-nowrap relative z-0">Quên PIN?</span>
-                </button>
-              </div>
+              <button 
+                onClick={openChangePinModal}
+                className="group relative flex items-center h-9 md:h-10 px-3 md:px-4 rounded-xl bg-[#212121] hover:bg-black text-white text-[11px] md:text-xs font-extrabold cursor-pointer border-none transition-all duration-300 active:scale-95 shadow-md overflow-hidden"
+              >
+                <div className="absolute left-3 md:left-4 group-hover:left-1/2 group-hover:-translate-x-1/2 transition-all duration-500 flex items-center justify-center z-10">
+                  <KeyRound className="w-4 h-4 md:w-5 md:h-5 text-[#9b9999] group-hover:text-white transition-all duration-500 group-hover:scale-125" />
+                </div>
+                <span className="pl-5 md:pl-7 opacity-100 group-hover:opacity-0 transition-opacity duration-300 whitespace-nowrap relative z-0">Đổi mã PIN</span>
+              </button>
 
-              <button
+              <button 
                 onClick={onLock}
                 className="group relative flex items-center h-9 md:h-10 px-3 md:px-4 rounded-xl bg-[#2b101c] hover:bg-[#400010] text-rose-300 text-[11px] md:text-xs font-extrabold cursor-pointer border-none transition-all duration-300 active:scale-95 shadow-md overflow-hidden"
               >
@@ -1036,7 +1020,7 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
                 <div className="flex items-end justify-between mb-4">
                   <div className="w-full">
                     <h2 className={`text-2xl md:text-3xl font-extrabold flex flex-wrap items-center gap-3 ${textHeading}`}>
-                      Vùng an toàn
+                      Vùng an toàn 
                       <span className={`text-[10px] px-2 py-1 rounded font-bold uppercase tracking-widest border ${isDark ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30' : 'bg-indigo-100 text-indigo-600 border-indigo-200'}`}>Riêng tư</span>
                     </h2>
                     <p className={`text-xs md:text-sm mt-2 ${textSub}`}>Chào bạn, những điều đẹp nhất đôi khi chỉ cần mình bạn biết. ✨</p>
@@ -1049,20 +1033,20 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
                   </div>
                   <h3 className={`text-lg md:text-xl font-bold mb-1 md:mb-2 ${textHeading}`}>Upload Ở Đây </h3>
                   <p className={`text-[10px] md:text-xs mb-4 md:mb-6 px-4 ${textSub}`}>Ấn nút chọn ảnh từ máy để lưu trữ khoảnh khắc của bạn.</p>
-
+                  
                   <div className="flex flex-col items-center gap-3 w-full px-4">
                     <button onClick={() => fileInputRef.current?.click()} className="px-6 md:px-8 py-2.5 md:py-3 w-full max-w-[200px] bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white text-xs md:text-sm font-bold rounded-xl shadow-lg hover:shadow-indigo-500/50 transition-all flex items-center justify-center gap-2">
                       + Chọn ảnh từ máy
                     </button>
                     <input type="file" accept="image/*,video/*" multiple ref={fileInputRef} onChange={handleFileSelect} className="hidden" />
-
+                    
                     <div className="flex flex-col items-center gap-2 mt-2 w-full">
                       <label className={`flex items-center gap-2 cursor-pointer text-[10px] md:text-xs font-semibold hover:opacity-80 transition-opacity ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
                         <input type="checkbox" checked={isUploadPrivate} onChange={(e) => setIsUploadPrivate(e.target.checked)} className="rounded border-slate-400 text-rose-500 focus:ring-0 transition-all w-3.5 h-3.5 md:w-4 md:h-4"/>
                         Bảo vệ cấp 2 (Tuyệt Mật)
                       </label>
                       {isUploadPrivate && (
-                        <input type="password" minLength={MIN_PRIVATE_MEDIA_PASSWORD_LENGTH} autoComplete="new-password" placeholder={`Mật khẩu khóa ảnh (tối thiểu ${MIN_PRIVATE_MEDIA_PASSWORD_LENGTH} ký tự)`} value={uploadLevel2Key} onChange={(e) => setUploadLevel2Key(e.target.value)} className={`w-full max-w-[240px] rounded-lg px-3 py-2 text-[10px] md:text-xs outline-none focus:ring-2 focus:ring-rose-400 transition-all ${isDark ? 'bg-black/60 border border-slate-600 text-white' : 'bg-white border border-slate-300 text-slate-800 shadow-inner'}`}/>
+                        <input type="password" placeholder="Mật khẩu khóa ảnh..." value={uploadLevel2Key} onChange={(e) => setUploadLevel2Key(e.target.value)} className={`w-full max-w-[200px] rounded-lg px-3 py-2 text-[10px] md:text-xs outline-none focus:ring-2 focus:ring-rose-400 transition-all ${isDark ? 'bg-black/60 border border-slate-600 text-white' : 'bg-white border border-slate-300 text-slate-800 shadow-inner'}`}/>
                       )}
                     </div>
                   </div>
@@ -1108,13 +1092,13 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
               {displayImages.map((item, index) => {
                 const displayName = aliases[item.filename] || item.filename.replace('.enc', '');
                 const isSelected = selectedFiles.includes(item.filename);
-                const isTapped = tappedCard === item.filename;
-                const showOverlay = isSelected || isTapped;
+                const isTapped = tappedCard === item.filename; 
+                const showOverlay = isSelected || isTapped; 
                 const isSelectable = !item.is_private || !!item.src;
 
                 return (
-                <div
-                  key={index}
+                <div 
+                  key={index} 
                   className={`group relative aspect-[4/3] rounded-[1.2rem] overflow-hidden cursor-pointer transition-all duration-300 shadow-lg hover:shadow-2xl ${cardBg} ${isSelected ? 'ring-4 ring-indigo-500 scale-[0.98]' : 'lg:hover:-translate-y-1'}`}
                   onClick={() => {
                      if (selectedFiles.length > 0) {
@@ -1132,11 +1116,11 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
                     )}
                   </div>
 
-                  <button
+                  <button 
                     className="absolute top-3 right-3 z-30 w-8 h-8 flex items-center justify-center bg-black/50 backdrop-blur-md rounded-full border border-white/20 text-white md:opacity-0 md:group-hover:opacity-100 transition-opacity active:scale-90"
                     onClick={(e) => {
-                      e.stopPropagation();
-                      setTappedCard(isTapped ? null : item.filename);
+                      e.stopPropagation(); 
+                      setTappedCard(isTapped ? null : item.filename); 
                     }}
                   >
                     ⋮
@@ -1165,7 +1149,7 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
                     )}
                   </div>
 
-                  <div
+                  <div 
                     className={`absolute inset-0 bg-gradient-to-t from-black/95 via-black/40 to-black/80 transition-opacity duration-300 flex flex-col justify-between p-4 z-20 ${showOverlay ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none lg:group-hover:opacity-100 lg:group-hover:pointer-events-auto'}`}
                     onClick={(e) => {
                         if (isTapped) {
@@ -1176,15 +1160,15 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
                   >
                     <div className="flex justify-between items-start mt-8">
                       {isSelectable ? (
-                        <div
+                        <div 
                            className="w-8 h-8 flex items-start justify-start cursor-pointer z-30"
                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleSelectFile(item.filename);
+                              e.stopPropagation(); 
+                              toggleSelectFile(item.filename); 
                            }}
                         >
-                          <input
-                            type="checkbox"
+                          <input 
+                            type="checkbox" 
                             checked={isSelected}
                             readOnly
                             className="w-5 h-5 rounded border-2 border-white/80 text-indigo-500 focus:ring-0 bg-black/50 cursor-pointer shadow-lg checked:border-indigo-500 transition-all hover:scale-110 active:scale-95 pointer-events-none"
@@ -1193,7 +1177,7 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
                       ) : (
                         <div className="w-8 h-8" />
                       )}
-
+                      
                       <div className="grid grid-cols-2 gap-3 mt-2 mr-1 relative z-30">
                         <svg width="0" height="0" className="absolute">
                           <defs>
@@ -1206,19 +1190,19 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
                         {isSelectable && (
                           <>
                             {activeTab !== 'all' && activeTab !== 'favorites' && activeTab !== 'trash' ? (
-                              <button
-                                onClick={(e) => { e.stopPropagation(); handleRemoveFromCollection(activeTab, item.filename); }}
+                              <button 
+                                onClick={(e) => { e.stopPropagation(); handleRemoveFromCollection(activeTab, item.filename); }} 
                                 style={{ clipPath: 'url(#squircleClip)' }}
-                                className="w-9 h-9 bg-gradient-to-br from-rose-500 to-rose-800 flex items-center justify-center shadow-lg border border-rose-400/50 cursor-pointer transform transition-all duration-300 ease-out hover:scale-110 hover:-translate-y-1 hover:shadow-2xl"
+                                className="w-9 h-9 bg-gradient-to-br from-rose-500 to-rose-800 flex items-center justify-center shadow-lg border border-rose-400/50 cursor-pointer transform transition-all duration-300 ease-out hover:scale-110 hover:-translate-y-1 hover:shadow-2xl" 
                                 title="Rút khỏi Bộ sưu tập này"
                               >
                                 <span className="text-white text-xs drop-shadow-md font-bold">➖</span>
                               </button>
                             ) : activeTab === 'all' ? (
-                              <button
-                                onClick={(e) => { e.stopPropagation(); setShowColMenuFor(item.filename); }}
+                              <button 
+                                onClick={(e) => { e.stopPropagation(); setShowColMenuFor(item.filename); }} 
                                 style={{ clipPath: 'url(#squircleClip)' }}
-                                className="w-9 h-9 bg-gradient-to-br from-indigo-500 to-indigo-800 flex items-center justify-center shadow-lg border border-indigo-400/50 cursor-pointer transform transition-all duration-300 ease-out hover:scale-110 hover:-translate-y-1 hover:shadow-2xl"
+                                className="w-9 h-9 bg-gradient-to-br from-indigo-500 to-indigo-800 flex items-center justify-center shadow-lg border border-indigo-400/50 cursor-pointer transform transition-all duration-300 ease-out hover:scale-110 hover:-translate-y-1 hover:shadow-2xl" 
                                 title="Thêm vào Bộ sưu tập"
                               >
                                 <span className="text-white text-xs drop-shadow-md">📁</span>
@@ -1226,10 +1210,10 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
                             ) : null}
 
                             {item.is_private && item.src && activeTab !== 'trash' && (
-                               <button
-                                 onClick={(e) => { e.stopPropagation(); if(window.confirm("Bỏ lớp bảo vệ cấp 2 và chuyển file này về chế độ thông thường?")) handleChangePrivacy(item, false); }}
+                               <button 
+                                 onClick={(e) => { e.stopPropagation(); if(window.confirm("Bỏ lớp bảo vệ cấp 2 và chuyển file này về chế độ thông thường?")) handleChangePrivacy(item, false); }} 
                                  style={{ clipPath: 'url(#squircleClip)' }}
-                                 className="w-9 h-9 bg-gradient-to-br from-blue-500 to-blue-800 flex items-center justify-center shadow-lg border border-blue-400/50 cursor-pointer transform transition-all duration-300 ease-out hover:scale-110 hover:-translate-y-1 hover:shadow-2xl"
+                                 className="w-9 h-9 bg-gradient-to-br from-blue-500 to-blue-800 flex items-center justify-center shadow-lg border border-blue-400/50 cursor-pointer transform transition-all duration-300 ease-out hover:scale-110 hover:-translate-y-1 hover:shadow-2xl" 
                                  title="Bỏ khóa cấp 2, chuyển về Thông thường"
                                >
                                  <span className="text-white text-xs drop-shadow-md">🌍</span>
@@ -1237,8 +1221,8 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
                             )}
 
                             {activeTab !== 'trash' && (
-                              <button
-                                onClick={(e) => { e.stopPropagation(); toggleFavorite(item.filename); }}
+                              <button 
+                                onClick={(e) => { e.stopPropagation(); toggleFavorite(item.filename); }} 
                                 style={{ clipPath: 'url(#squircleClip)' }}
                                 className={`w-9 h-9 bg-gradient-to-br flex items-center justify-center shadow-lg border cursor-pointer transform transition-all duration-300 ease-out hover:scale-110 hover:-translate-y-1 hover:shadow-2xl ${favorites.includes(item.filename) ? 'from-rose-500 to-rose-700 border-rose-400/50' : 'from-gray-700 to-gray-900 border-gray-500/50'}`}
                                 title={favorites.includes(item.filename) ? "Bỏ yêu thích" : "Thêm vào yêu thích"}
@@ -1248,30 +1232,30 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
                                 </span>
                               </button>
                             )}
-
+                            
                             {activeTab !== 'trash' ? (
-                              <button
-                                onClick={(e) => { e.stopPropagation(); handleSoftDelete(item.filename); }}
+                              <button 
+                                onClick={(e) => { e.stopPropagation(); handleSoftDelete(item.filename); }} 
                                 style={{ clipPath: 'url(#squircleClip)' }}
-                                className="w-9 h-9 bg-gradient-to-br from-red-600 to-red-900 flex items-center justify-center shadow-lg border border-red-500/50 cursor-pointer transform transition-all duration-300 ease-out hover:scale-110 hover:-translate-y-1 hover:shadow-2xl"
+                                className="w-9 h-9 bg-gradient-to-br from-red-600 to-red-900 flex items-center justify-center shadow-lg border border-red-500/50 cursor-pointer transform transition-all duration-300 ease-out hover:scale-110 hover:-translate-y-1 hover:shadow-2xl" 
                                 title="Chuyển vào thùng rác"
                               >
                                 <span className="text-white text-xs drop-shadow-md">🗑️</span>
                               </button>
                             ) : (
                               <>
-                                <button
-                                  onClick={(e) => { e.stopPropagation(); handleRestore(item.filename); }}
+                                <button 
+                                  onClick={(e) => { e.stopPropagation(); handleRestore(item.filename); }} 
                                   style={{ clipPath: 'url(#squircleClip)' }}
-                                  className="w-9 h-9 bg-gradient-to-br from-emerald-500 to-emerald-800 flex items-center justify-center shadow-lg border border-emerald-400/50 cursor-pointer transform transition-all duration-300 ease-out hover:scale-110 hover:-translate-y-1 hover:shadow-2xl"
+                                  className="w-9 h-9 bg-gradient-to-br from-emerald-500 to-emerald-800 flex items-center justify-center shadow-lg border border-emerald-400/50 cursor-pointer transform transition-all duration-300 ease-out hover:scale-110 hover:-translate-y-1 hover:shadow-2xl" 
                                   title="Khôi phục"
                                 >
                                   <span className="text-white text-xs drop-shadow-md">♻️</span>
                                 </button>
-                                <button
-                                  onClick={(e) => { e.stopPropagation(); handleHardDelete(item.filename); }}
+                                <button 
+                                  onClick={(e) => { e.stopPropagation(); handleHardDelete(item.filename); }} 
                                   style={{ clipPath: 'url(#squircleClip)' }}
-                                  className="w-9 h-9 bg-gradient-to-br from-red-700 to-red-950 flex items-center justify-center shadow-lg border border-red-600/50 cursor-pointer transform transition-all duration-300 ease-out hover:scale-110 hover:-translate-y-1 hover:shadow-2xl"
+                                  className="w-9 h-9 bg-gradient-to-br from-red-700 to-red-950 flex items-center justify-center shadow-lg border border-red-600/50 cursor-pointer transform transition-all duration-300 ease-out hover:scale-110 hover:-translate-y-1 hover:shadow-2xl" 
                                   title="Xóa vĩnh viễn"
                                 >
                                   <span className="text-white text-xs drop-shadow-md font-bold">☠️</span>
@@ -1280,11 +1264,11 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
                             )}
                           </>
                         )}
-
+                        
                         {activeTab !== 'trash' && (
-                          <button
-                            onClick={async (e) => {
-                              e.stopPropagation();
+                          <button 
+                            onClick={async (e) => { 
+                              e.stopPropagation(); 
                               if (item.is_private && item.src) {
                                  handleRelockSingle(item.filename);
                               } else if (item.is_private && !item.src) {
@@ -1294,7 +1278,7 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
                                  const pwd = await askPrompt("Nhập mật khẩu để KHÓA TUYỆT MẬT ảnh này:", true);
                                  if (pwd) handleChangePrivacy(item, true, pwd);
                               }
-                            }}
+                            }} 
                             style={{ clipPath: 'url(#squircleClip)' }}
                             className={`w-9 h-9 bg-gradient-to-br flex items-center justify-center shadow-lg border cursor-pointer transform transition-all duration-300 ease-out hover:scale-110 hover:-translate-y-1 hover:shadow-2xl ${item.is_private ? (item.src ? 'from-emerald-500 to-emerald-700 border-emerald-400/50' : 'from-rose-500 to-rose-800 border-rose-400/50') : 'from-gray-700 to-gray-900 border-gray-600/50'}`}
                             title={item.is_private ? (item.src ? "Đang mở. Bấm để khóa lại ngay" : "Bấm để nhập mật khẩu xem ảnh") : "Bấm để khóa tuyệt mật cấp 2"}
@@ -1322,7 +1306,7 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
                 </div>
               )})}
             </div>
-
+            
             {displayImages.length === 0 && (
               <div className="text-center py-40 flex flex-col items-center">
                 <span className="text-6xl mb-6 opacity-40 animate-bounce">📭</span>
@@ -1378,10 +1362,6 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
             )}
 
             {pinStep === 'FACE' && (
-              <>
-              <p className={`mb-3 rounded-xl p-3 text-xs leading-relaxed ${isDark ? 'bg-white/5 text-slate-300' : 'bg-slate-100 text-slate-600'}`}>
-                PIN hiện tại chỉ được kiểm tra trong trình duyệt, máy chủ không nhận PIN. Sau đó cần Face ID và Email OTP; máy chủ chỉ lưu bản bọc mới khi cả hai bước xác thực thành công.
-              </p>
               <FaceBiometricScanner
                 autoStart={true}
                 darkTheme={isDark}
@@ -1408,7 +1388,7 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
                   }
 
                   setPinChangeToken(identifyRes.pin_change_token);
-                  const otpRes = await requestOtpByWallet(walletAddress, identifyRes.pin_change_token);
+                  const otpRes = await requestOtpByWallet(walletAddress);
                   if (!otpRes.recovery_email) {
                     throw new Error('Két sắt chưa liên kết Email bảo mật. Hãy bấm "Email OTP" để liên kết trước.');
                   }
@@ -1418,7 +1398,6 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
                   setPinStep('OTP_PIN');
                 }}
               />
-              </>
             )}
 
             {pinStep === 'OTP_PIN' && (
@@ -1450,20 +1429,6 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
                       isDark ? 'bg-black/40 border-white/10 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
                     }`}
                     autoFocus
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold mb-1.5">PIN khôi phục hiện tại</label>
-                  <input
-                    type="password"
-                    autoComplete="off"
-                    value={currentRecoveryPin}
-                    onChange={(e) => setCurrentRecoveryPin(e.target.value)}
-                    className={`w-full px-4 py-2.5 rounded-xl border outline-none focus:border-cyan-500 ${
-                      isDark ? 'bg-black/40 border-white/10 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
-                    }`}
                     required
                   />
                 </div>
@@ -1533,17 +1498,6 @@ export default function VaultGallery({ masterKeyString, sessionToken, onLock }: 
             )}
           </div>
         </div>
-      )}
-
-      {isForgotPinOpen && (
-        <ForgotPinModal
-          theme={isDark ? 'dark' : 'light'}
-          onClose={() => setIsForgotPinOpen(false)}
-          onUnlocked={() => {
-            setIsForgotPinOpen(false);
-            showStatus('✅ Đã đặt lại PIN khôi phục. Khóa chủ và tệp media vẫn giữ nguyên.');
-          }}
-        />
       )}
 
       {showColMenuFor && (
